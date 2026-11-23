@@ -1,4 +1,4 @@
-openapi: 3.0.3
+openapi: 3.1.0
 info:
   title: Temi RESTful API
   version: 1.0.0
@@ -13,9 +13,7 @@ info:
 
     Authenticate every request with an Organization Access Token (OAT) in the
     `x-api-key` header. Tokens are scoped; each endpoint requires the permission
-    noted in its description. Call the production host that matches the
-    organization: Production (`api.robotemi.com`) or Production-CN
-    (`api.robotemi.cn`).
+    noted in its description.
 
     OpenAPI control requires a **PRO** (or PRO free-trial) robot, matching launcher
     SDK access. `GET /robots` omits BASIC robots. Robot-scoped endpoints return
@@ -23,10 +21,6 @@ info:
 
     Robots are identified by hardware `serialNumber` in paths and request bodies.
 servers:
-  - url: https://api.robotemi.com/openapi/v1
-    description: Production
-  - url: https://api.robotemi.cn/openapi/v1
-    description: Production-CN
   - url: https://integration.dev.temi.cloud/openapi/v1
     description: Integration
 tags:
@@ -36,6 +30,241 @@ tags:
     description: Robot inventory, map locations, and callable contacts.
   - name: Sequences
     description: Execute multi-step robot sequences.
+  - name: Sequence Media
+    description: |
+      Use these endpoints to fetch the photos and videos that a robot records
+      during camera steps.
+
+      **Example**
+
+      A hospital creates a `ward-round` sequence in Temi Center. The robot
+      visits each bed and takes a photo. Each run includes two rounds.
+
+      1. An operator starts the sequence. The run has a new `sequenceRunId`.
+      2. The robot does the first pass (iteration 1). At each bed, a camera
+         step records a photo.
+      3. The robot uploads the photos.
+      4. When all the photos of the iteration are uploaded, the iteration
+         is `ready`.
+      5. Your system fetches the photos for iteration 1. For example, it
+         attaches the photos to the patient records.
+      6. The robot does the second pass (iteration 2). Steps 2 to 5 occur
+         again for iteration 2.
+
+      **Note:** For privacy reasons, [`POST /sequences/play`](#operation/playSequence)
+      does not support `CAMERA` actions.
+
+      **Terms**
+
+      | Term | Definition |
+      |---|---|
+      | Run (`sequenceRunId`) | One start of a sequence on one robot. If an operator starts the same sequence again, Temi creates a new run. |
+      | Iteration (`iteration`) | One pass through the sequence in a run. The first iteration is `1`. A sequence that repeats has more than one iteration in the same run. |
+      | Camera step (`actionRunId`) | One camera action in an iteration. A camera step can record one or more files. |
+      | Media key (`mediaKey`) | The storage key of one photo or video. Copy it from a response. Do not build the key yourself. Use it to request a signed download URL. |
+
+      **How to fetch the files**
+
+      Webhook events and these endpoints do not include download URLs. Do these steps:
+
+      1. Fetch the file list for an iteration. Each file has a `mediaKey`.
+      2. Send the `mediaKey` values to request signed download URLs.
+      3. Download the files before the URLs expire.
+
+      **Retention**
+
+      - Temi deletes stored files and iteration records approximately 7 days
+        after the upload.
+      - Signed download URLs expire 5 minutes after Temi creates them.
+
+      **Media status**
+
+      Each iteration has a `mediaStatus`. Temi calculates the status when it
+      receives your request.
+
+      | Status | Definition | Action |
+      |---|---|---|
+      | `pending` | The robot has not reported its capture count, or the uploads are not complete. | Continue to poll. |
+      | `ready` | Every file that the robot reported is uploaded. | Fetch the file list, then download the files. |
+      | `partial` | The robot reported its capture count more than 15 minutes ago. Some files are not uploaded. | Download the available files. Continue to poll. The status can change to `ready`. |
+      | `unconfirmed` | The robot has not reported a capture count for more than 30 minutes. Temi starts this timer at the last upload. If there is no upload, Temi starts the timer when it records the iteration. | Download the available files. The robot can report the count later. |
+      | `empty` | The iteration is complete, and the robot reported zero files. | No action is required. There are no files. |
+
+      Temi sends webhook events only for `ready` and `empty`. To see
+      `pending`, `partial`, and `unconfirmed`, please use the polling
+      endpoints [`GET /sequence-media/runs`](#operation/listSequenceMediaRuns)
+      and [`GET /sequence-media`](#operation/getSequenceMediaTimeline).
+
+      **Integration flow**
+
+      ```mermaid
+      flowchart TD
+          A["Get an Organization Access Token"] --> B["GET /verify"]
+          B --> E{"Use webhooks?"}
+
+          E -->|Yes| C["POST /webhooks"]
+          C --> D["Receive sequence.media.ready"]
+          D --> H{"mediaStatus"}
+
+          E -->|No| G["GET /sequence-media/runs"]
+          G --> P["Poll GET /sequence-media"]
+          P --> Q{"mediaStatus"}
+          Q -->|"pending, partial, or unconfirmed"| P
+          Q -->|empty| Z["No files"]
+          Q -->|ready| I["Read the mediaKey values"]
+
+          H -->|empty| Z
+          H -->|ready| I
+
+          I --> J["POST /sequence-media/signed-urls"]
+          J --> K["Download the files"]
+          K --> M["Optional: DELETE /sequence-media"]
+      ```
+
+      `late` is a webhook field. The polling responses do not include it.
+
+      **If you use webhooks**
+
+      1. Call [`GET /verify`](#operation/verifyToken) and confirm that the
+         token has the required scopes.
+      2. Register an HTTPS endpoint with [`POST /webhooks`](#operation/createWebhook).
+      3. Store the signing secret securely. It is shown only once.
+      4. When you receive `sequence.media.ready`, verify `X-Temi-Signature`.
+      5. Send a `2xx` status code within 10 seconds.
+      6. Fetch the files with [`GET /sequence-media`](#operation/getSequenceMediaTimeline).
+      7. A follow-up event has `late: true` and a different `eventId`. Fetch
+         the file list again. Do not ignore that event because
+         `sequenceRunId` and `iteration` match the first event.
+      8. Webhooks do not report `partial` or `unconfirmed`. Poll
+         [`GET /sequence-media`](#operation/getSequenceMediaTimeline) when you
+         need files in those statuses.
+
+      **If you do not use webhooks**
+
+      Do these steps:
+
+      1. Send [`GET /sequence-media/runs`](#operation/listSequenceMediaRuns)
+         to find runs and iterations. You can omit every query parameter.
+      2. For each iteration, send [`GET /sequence-media`](#operation/getSequenceMediaTimeline)
+         with `sequenceRunId` and `iteration`.
+      3. Read `mediaStatus` in `iterations[0]`.
+      4. Repeat steps 2 and 3 approximately every 60 seconds, until
+         `mediaStatus` is `ready` or `empty`.
+      5. These responses do not include `late`. After the first `ready`,
+         poll again and compare `registeredCount`. If the number is higher,
+         fetch the file list again.
+      6. These endpoints do not limit request rate. They do not return `429`
+         or `Retry-After`.
+  - name: Webhooks
+    description: |
+      Use webhooks to receive a notification when an event occurs in your
+      organization. For example, Temi notifies you when the media for an
+      iteration is available.
+
+      Register an HTTPS endpoint with [`POST /webhooks`](#operation/createWebhook).
+      The required scope is `manage:org:webhooks`. Temi then sends events to
+      that endpoint, for example
+      [`sequence.media.ready`](#operation/deliverSequenceMediaReady).
+      Each event is an HTTP `POST` request with a JSON body. The Temi
+      backend server sends this request. The robot does not call your
+      endpoint.
+
+      **Endpoint conditions**
+
+      When you create a webhook, Temi checks the URL text only:
+
+      - The URL uses `https`.
+      - The URL uses port 443 or port 8443. If you omit the port, Temi uses 443.
+
+      Temi does not resolve the host at create time. A private address or a
+      DNS failure still returns `201`.
+
+      Temi resolves the host when it delivers an event:
+
+      - If the address is not public, Temi does not deliver that event and
+        does not retry it.
+      - If DNS fails, Temi retries, then drops that event.
+      - The webhook stays active in both cases.
+
+      Temi does not follow redirects.
+
+      **Ownership and event scope**
+
+      - A webhook belongs to the Organization Access Token that created it.
+        Only that token can list, read, rotate, or delete the webhook.
+      - If the token can access all robots, the webhook receives events for
+        all robots in the organization.
+      - If the token can access selected robots only, the webhook receives
+        events for those robots only.
+      - If the token is revoked, or if the token expires, Temi stops sending
+        events to the webhooks of that token.
+
+      To replace a token, do these steps:
+
+      1. Register new webhooks with the new token.
+      2. Delete the old webhooks with the old token.
+      3. Revoke the old token.
+
+      **Verify the signature**
+
+      Temi does not send your API key with webhook events. Verify each
+      request with the `X-Temi-Signature` header. The header format is
+      `t=<timestamp>,v1=<signature>`.
+
+      1. Read `t` and `v1` from the header. `t` is the Unix time in seconds.
+         `v1` is lowercase hexadecimal.
+      2. Build the message `{t}.{raw body}`. `{raw body}` is the request body
+         exactly as you received it. Do not parse the JSON before this step.
+      3. Calculate `HMAC-SHA256(key = secret, message = "{t}.{raw body}")`.
+         `secret` is the webhook signing secret, encoded as UTF-8.
+      4. Encode the result as lowercase hexadecimal.
+      5. Compare your result with `v1`. Use a constant-time comparison.
+      6. If the two values are different, reject the request.
+      7. Compare `t` with the current time. If the difference is more than
+         5 minutes, reject the request. This check prevents replay attacks.
+
+      **Response**
+
+      Send a `2xx` status code within 10 seconds. Send the status code
+      before you process the event.
+
+      **Retries**
+
+      Temi attempts delivery of each event a maximum of 5 times. Each attempt
+      has a new `t` in `X-Temi-Signature`. `t` is the time of that attempt.
+      `occurredAt` in the body does not change.
+
+      Temi tries again when one of these conditions occurs:
+
+      - Your endpoint returns `408`, `429`, or `5xx`.
+      - The request times out. Temi waits up to 10 seconds for a response.
+      - The connection fails.
+
+      The waits between attempts are 1 second, 5 seconds, 25 seconds, and
+      2 minutes.
+
+      Temi does not retry after other `4xx` status codes. Temi does not retry
+      after `3xx` redirects. After the attempts fail, Temi drops that event.
+      The webhook stays active. The list does not show the failure. Temi can
+      send the same `eventId` again later.
+
+      **Duplicate events**
+
+      Each delivery attempt has a new `X-Temi-Delivery` value. Retries of one
+      event keep the same `eventId`. Use `eventId` to ignore those retries.
+
+      A follow-up for the same iteration is a different event. It has
+      `late: true` and a different `eventId`. Do not ignore it because
+      `sequenceRunId` and `iteration` match the first event.
+
+      **Disable a webhook**
+
+      If your endpoint returns `410 Gone`, Temi disables the webhook
+      permanently and sets `disabledAt`. You cannot enable that webhook
+      again. To receive events again, create a new webhook.
+
+      A disabled webhook remains in the list. Temi does not send events to it.
+      You can rotate its secret. Rotation does not enable it.
 security:
   - ApiKeyAuth: []
 paths:
@@ -272,6 +501,12 @@ paths:
         | `SPEAK` | Speak text | `tts` or `extra.tts`; optional `language`, `display` (`none`, `text`, `talk`) |
         | `START_CALL` | Start a video call | `contactIds` (unique `temiId`s); optional per-contact or action-level `platform` (`both`, `mobile`, `web`, same as Center); occupies a single step |
 
+        **Note:** For privacy reasons, this endpoint does not support `CAMERA`
+        actions. If the request contains a `CAMERA` action, the endpoint
+        returns `400`. To record photos or videos, use a sequence that
+        contains camera steps in Temi Center. To fetch the files, refer to
+        [Sequence Media](#tag/Sequence-Media).
+
         Compact requests may use `step` instead of `startStep`/`endStep`.
         See the **minimal** example.
 
@@ -490,6 +725,1060 @@ paths:
                 error: Sequence is not running on the robot
                 error_code: sequence_not_running
 
+  /sequence-media/runs:
+    get:
+      tags: [Sequence Media]
+      operationId: listSequenceMediaRuns
+      summary: List runs
+      description: |
+        Returns one entry for each recorded iteration on the robots that this
+        token can access. The run appears in the list once per iteration.
+        You can omit every query parameter. Temi then returns the newest
+        iterations for this token, up to the default limit.
+
+        If you do not use webhooks, use this endpoint to find `sequenceRunId`
+        values.
+
+        Temi records an iteration when the robot reports it, or when the first
+        file for that iteration is uploaded. This endpoint returns only
+        iterations that Temi has recorded.
+
+        **Filters**
+
+        You can filter by these parameters:
+
+        - Robot (`serialNumber`)
+        - Temi Center sequence (`sequenceId`)
+        - Run (`sequenceRunId`)
+        - Time when Temi recorded the iteration (`from` and `to`)
+
+        The `from` and `to` values are inclusive. Use ISO 8601 with a time
+        zone, for example `Z` or `+08:00`.
+
+        **Order and limits**
+
+        - If you pass `sequenceRunId`, Temi sorts by `iteration` in ascending
+          order. You receive the lowest iteration numbers first.
+        - If you omit `sequenceRunId`, Temi sorts by `createdAt` in descending
+          order. You receive the newest rows first.
+        - The default `limit` is 100. The maximum `limit` is 500.
+        - This endpoint has no page token. `from` and `to` filter `createdAt`.
+          They are not a cursor.
+        - If more rows match than `limit`, Temi omits the rest. The response
+          does not say that rows were omitted.
+        - A run with `totalIterations` of `-1` can contain more than 500
+          iterations. This endpoint cannot return the rest.
+
+        To fetch the status and the files for one iteration, use
+        [`GET /sequence-media`](#operation/getSequenceMediaTimeline).
+
+        **Access**
+
+        If you pass a `serialNumber` that this token cannot access, the
+        endpoint returns `403`.
+
+        Required scope: `read:sequence:media`
+      parameters:
+        - name: serialNumber
+          in: query
+          required: false
+          description: Returns only the iterations from this robot. If the token cannot access the robot, the endpoint returns `403`.
+          schema:
+            type: string
+            pattern: '^[0-9]{11}$'
+            minLength: 11
+            maxLength: 11
+            example: '00123456789'
+        - name: sequenceId
+          in: query
+          required: false
+          description: The Temi Center sequence id. This value matches `sequence.sequenceId` in webhook events. It is not the `sequenceId` that `POST /sequences/play` returns.
+          schema:
+            type: string
+            example: c4e8a1d07b2f49e6a3c81590
+        - name: sequenceRunId
+          in: query
+          required: false
+          description: Returns only the iterations of this run. Temi sorts them by `iteration` in ascending order.
+          schema:
+            type: string
+            example: run_e4d5c678-9abc-4def-8012-3456789abcde
+        - name: from
+          in: query
+          required: false
+          description: The earliest `createdAt` to return. This value is inclusive. Use ISO 8601 with a time zone.
+          schema:
+            type: string
+            format: date-time
+            example: '2026-09-01T00:00:00Z'
+        - name: to
+          in: query
+          required: false
+          description: The latest `createdAt` to return. This value is inclusive. Use ISO 8601 with a time zone.
+          schema:
+            type: string
+            format: date-time
+            example: '2026-09-07T23:59:59Z'
+        - name: limit
+          in: query
+          required: false
+          description: The maximum number of entries to return. The default is 100. The maximum is 500. This endpoint does not support pagination.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 100
+      responses:
+        '200':
+          description: The iteration records. The run appears in the list once per iteration.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SequenceMediaRunListResponse'
+              examples:
+                noQuery:
+                  summary: No query parameters
+                  description: The newest iterations from all robots that the token can access. This run appears two times because it has two iterations.
+                  value:
+                    runs:
+                      - sequenceRunId: run_e4d5c678-9abc-4def-8012-3456789abcde
+                        serialNumber: '00123456789'
+                        sequenceId: c4e8a1d07b2f49e6a3c81590
+                        iteration: 2
+                        totalIterations: 2
+                        mediaStatus: ready
+                        capturedCount: 3
+                        registeredCount: 3
+                        mediaCount: 3
+                        createdAt: '2026-09-07T10:04:00.000Z'
+                      - sequenceRunId: run_e4d5c678-9abc-4def-8012-3456789abcde
+                        serialNumber: '00123456789'
+                        sequenceId: c4e8a1d07b2f49e6a3c81590
+                        iteration: 1
+                        totalIterations: 2
+                        mediaStatus: ready
+                        capturedCount: 3
+                        registeredCount: 3
+                        mediaCount: 3
+                        createdAt: '2026-09-07T10:00:00.000Z'
+                serialOnly:
+                  summary: serialNumber only
+                  description: The iterations from one robot. An operator started the sequence two times, so the list contains two `sequenceRunId` values.
+                  value:
+                    runs:
+                      - sequenceRunId: run_e4d5c678-9abc-4def-8012-3456789abcde
+                        serialNumber: '00123456789'
+                        sequenceId: c4e8a1d07b2f49e6a3c81590
+                        iteration: 1
+                        totalIterations: 1
+                        mediaStatus: ready
+                        capturedCount: 2
+                        registeredCount: 2
+                        mediaCount: 2
+                        createdAt: '2026-09-07T11:00:00.000Z'
+                      - sequenceRunId: run_a1b2c3d4-1111-4222-8333-555566667777
+                        serialNumber: '00123456789'
+                        sequenceId: c4e8a1d07b2f49e6a3c81590
+                        iteration: 1
+                        totalIterations: 1
+                        mediaStatus: pending
+                        capturedCount: null
+                        registeredCount: 0
+                        mediaCount: 0
+                        createdAt: '2026-09-06T09:00:00.000Z'
+                oneRun:
+                  summary: One sequenceRunId
+                  description: All recorded iterations of one run, sorted by `iteration` in ascending order.
+                  value:
+                    runs:
+                      - sequenceRunId: run_e4d5c678-9abc-4def-8012-3456789abcde
+                        serialNumber: '00123456789'
+                        sequenceId: c4e8a1d07b2f49e6a3c81590
+                        iteration: 1
+                        totalIterations: 2
+                        mediaStatus: ready
+                        capturedCount: 3
+                        registeredCount: 3
+                        mediaCount: 3
+                        createdAt: '2026-09-07T10:00:00.000Z'
+                      - sequenceRunId: run_e4d5c678-9abc-4def-8012-3456789abcde
+                        serialNumber: '00123456789'
+                        sequenceId: c4e8a1d07b2f49e6a3c81590
+                        iteration: 2
+                        totalIterations: 2
+                        mediaStatus: ready
+                        capturedCount: 3
+                        registeredCount: 3
+                        mediaCount: 3
+                        createdAt: '2026-09-07T10:04:00.000Z'
+        '400':
+          description: '`limit` is not a positive integer, or `from` or `to` is not an ISO 8601 timestamp with a time zone.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SequenceMediaError'
+              examples:
+                limit:
+                  summary: Invalid limit
+                  value:
+                    error: limit must be a positive integer
+                    error_code: validation_error
+                from:
+                  summary: Invalid from
+                  value:
+                    error: from must be a valid ISO date
+                    error_code: validation_error
+        '401':
+          description: Missing or invalid token.
+        '403':
+          description: The token does not have `read:sequence:media`, or the token cannot access the robot.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SequenceMediaError'
+              examples:
+                scope:
+                  summary: Missing scope
+                  value:
+                    error: 'Missing scopes: read:sequence:media'
+                    error_code: missing_scope
+                robot:
+                  summary: Robot not allowed for this token
+                  value:
+                    error: Robot not found or not in token scope
+                    error_code: robot_forbidden
+        '500':
+          description: Unexpected failure while listing runs.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SequenceMediaError'
+              example:
+                error: Failed to list sequence media runs
+                error_code: internal_error
+
+  /sequence-media:
+    get:
+      tags: [Sequence Media]
+      operationId: getSequenceMediaTimeline
+      summary: List files from one run
+      description: |
+        Returns the status and the stored photos and videos for one run.
+        Use this endpoint for these tasks:
+
+        - Poll for the status when you do not use webhooks.
+        - Fetch the files after you receive a webhook event.
+
+        **Iterations**
+
+        - To fetch a specific iteration, pass `iteration`.
+        - To fetch all recorded iterations, omit `iteration`.
+
+        **Response**
+
+        The response contains these fields:
+
+        - `run`: A summary of the files in this result. This object does not
+          contain `mediaStatus`.
+        - `iterations`: The status of each iteration in this result. Each
+          entry contains `mediaStatus`. Temi sorts the entries by `iteration`
+          in ascending order.
+        - `actionRuns`: The camera steps that have stored files.
+        - `items`: The stored files.
+
+        If you pass `iteration`, the `iterations` array contains one entry.
+        Read `iterations[0].mediaStatus`.
+
+        The response does not include `late`. That field exists only on the
+        `sequence.media.ready` webhook. After `mediaStatus` is `ready`,
+        compare `registeredCount` with your previous read. If the number is
+        higher, fetch the file list again.
+
+        The response does not contain download URLs. To download the files,
+        send the `mediaKey` values to
+        [`POST /sequence-media/signed-urls`](#operation/signSequenceMediaUrls).
+
+        For the `mediaStatus` values and the polling procedure, refer to
+        [Sequence Media](#tag/Sequence-Media).
+
+        **Errors**
+
+        The endpoint returns `404` in these conditions:
+
+        - The run or the iteration does not exist.
+        - The token cannot access the robot that recorded the iteration.
+
+        List, delete, and signed URLs return `403` for a robot outside this
+        token. This endpoint returns `404` for that same condition.
+
+        Required scope: `read:sequence:media`
+      parameters:
+        - name: sequenceRunId
+          in: query
+          required: true
+          description: The run identifier. Read it from a webhook event, or from `GET /sequence-media/runs`.
+          schema:
+            type: string
+        - name: iteration
+          in: query
+          required: false
+          description: The iteration number. The first iteration is `1`. Omit this parameter to fetch all recorded iterations of the run.
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        '200':
+          description: The run summary, the status of each iteration, and the stored files.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SequenceMediaTimeline'
+              examples:
+                ready:
+                  summary: iteration=2, ready
+                  description: All the files of iteration 2 are available.
+                  value:
+                    run:
+                      sequenceRunId: run_e4d5c678-9abc-4def-8012-3456789abcde
+                      serialNumber: '00123456789'
+                      sequenceId: c4e8a1d07b2f49e6a3c81590
+                      sequenceName: ward-round
+                      previewCoverMediaKey: 64b0c1d2e3f4a5b6c7d8e9f0/sequence-media/5f1a2b3c4d5e6f708192a3b4/c4e8a1d07b2f49e6a3c81590/photo-1.jpg
+                      mediaCount: 1
+                      actionRunCount: 1
+                      firstCaptureAt: '2026-09-07T10:05:00.000Z'
+                      lastCaptureAt: '2026-09-07T10:05:00.000Z'
+                    iterations:
+                      - sequenceRunId: run_e4d5c678-9abc-4def-8012-3456789abcde
+                        serialNumber: '00123456789'
+                        sequenceId: c4e8a1d07b2f49e6a3c81590
+                        iteration: 2
+                        totalIterations: 2
+                        mediaStatus: ready
+                        capturedCount: 1
+                        registeredCount: 1
+                        mediaCount: 1
+                        plannedMediaCount: 1
+                        createdAt: '2026-09-07T10:04:00.000Z'
+                    actionRuns:
+                      - actionRunId: act_7f3e2d1c
+                        sequenceRunId: run_e4d5c678-9abc-4def-8012-3456789abcde
+                        coverMediaKey: 64b0c1d2e3f4a5b6c7d8e9f0/sequence-media/5f1a2b3c4d5e6f708192a3b4/c4e8a1d07b2f49e6a3c81590/photo-1.jpg
+                        mediaCount: 1
+                        firstCaptureAt: '2026-09-07T10:05:00.000Z'
+                        lastCaptureAt: '2026-09-07T10:05:00.000Z'
+                    items:
+                      - mediaKey: 64b0c1d2e3f4a5b6c7d8e9f0/sequence-media/5f1a2b3c4d5e6f708192a3b4/c4e8a1d07b2f49e6a3c81590/photo-1.jpg
+                        serialNumber: '00123456789'
+                        sequenceId: c4e8a1d07b2f49e6a3c81590
+                        sequenceName: ward-round
+                        sequenceRunId: run_e4d5c678-9abc-4def-8012-3456789abcde
+                        actionRunId: act_7f3e2d1c
+                        iteration: 2
+                        fileSize: 482133
+                        mimeType: image/jpeg
+                        captureAt: '2026-09-07T10:05:00.000Z'
+                        uploadedAt: '2026-09-07T10:05:04.000Z'
+                        expiresAt: '2026-09-14T10:05:04.000Z'
+                        storageRegion: global
+                        isCover: true
+                pending:
+                  summary: iteration=1, pending, no files
+                  description: The robot has not reported its capture count, and Temi has not stored files. The file fields in `run` are `null` or `0`.
+                  value:
+                    run:
+                      sequenceRunId: run_e4d5c678-9abc-4def-8012-3456789abcde
+                      serialNumber: '00123456789'
+                      sequenceId: c4e8a1d07b2f49e6a3c81590
+                      sequenceName: null
+                      previewCoverMediaKey: null
+                      mediaCount: 0
+                      actionRunCount: 0
+                      firstCaptureAt: null
+                      lastCaptureAt: null
+                    iterations:
+                      - sequenceRunId: run_e4d5c678-9abc-4def-8012-3456789abcde
+                        serialNumber: '00123456789'
+                        sequenceId: c4e8a1d07b2f49e6a3c81590
+                        iteration: 1
+                        totalIterations: 1
+                        mediaStatus: pending
+                        capturedCount: null
+                        registeredCount: 0
+                        mediaCount: 0
+                        plannedMediaCount: null
+                        createdAt: '2026-09-07T10:06:00.000Z'
+                    actionRuns: []
+                    items: []
+                allIterations:
+                  summary: No iteration parameter
+                  description: The response contains both recorded iterations. Iteration 1 is `ready` and has one file. Iteration 2 is `partial`. The robot reported two files, and one file is stored. The counts match `actionRuns` and `items`.
+                  value:
+                    run:
+                      sequenceRunId: run_e4d5c678-9abc-4def-8012-3456789abcde
+                      serialNumber: '00123456789'
+                      sequenceId: c4e8a1d07b2f49e6a3c81590
+                      sequenceName: ward-round
+                      previewCoverMediaKey: 64b0c1d2e3f4a5b6c7d8e9f0/sequence-media/5f1a2b3c4d5e6f708192a3b4/c4e8a1d07b2f49e6a3c81590/photo-0.jpg
+                      mediaCount: 2
+                      actionRunCount: 2
+                      firstCaptureAt: '2026-09-07T10:01:00.000Z'
+                      lastCaptureAt: '2026-09-07T10:05:00.000Z'
+                    iterations:
+                      - sequenceRunId: run_e4d5c678-9abc-4def-8012-3456789abcde
+                        serialNumber: '00123456789'
+                        sequenceId: c4e8a1d07b2f49e6a3c81590
+                        iteration: 1
+                        totalIterations: 2
+                        mediaStatus: ready
+                        capturedCount: 1
+                        registeredCount: 1
+                        mediaCount: 1
+                        plannedMediaCount: 1
+                        createdAt: '2026-09-07T10:00:00.000Z'
+                      - sequenceRunId: run_e4d5c678-9abc-4def-8012-3456789abcde
+                        serialNumber: '00123456789'
+                        sequenceId: c4e8a1d07b2f49e6a3c81590
+                        iteration: 2
+                        totalIterations: 2
+                        mediaStatus: partial
+                        capturedCount: 2
+                        registeredCount: 1
+                        mediaCount: 1
+                        plannedMediaCount: 2
+                        createdAt: '2026-09-07T10:04:00.000Z'
+                    actionRuns:
+                      - actionRunId: act_ready_1
+                        sequenceRunId: run_e4d5c678-9abc-4def-8012-3456789abcde
+                        coverMediaKey: 64b0c1d2e3f4a5b6c7d8e9f0/sequence-media/5f1a2b3c4d5e6f708192a3b4/c4e8a1d07b2f49e6a3c81590/photo-0.jpg
+                        mediaCount: 1
+                        firstCaptureAt: '2026-09-07T10:01:00.000Z'
+                        lastCaptureAt: '2026-09-07T10:01:00.000Z'
+                      - actionRunId: act_partial_2
+                        sequenceRunId: run_e4d5c678-9abc-4def-8012-3456789abcde
+                        coverMediaKey: 64b0c1d2e3f4a5b6c7d8e9f0/sequence-media/5f1a2b3c4d5e6f708192a3b4/c4e8a1d07b2f49e6a3c81590/photo-1.jpg
+                        mediaCount: 1
+                        firstCaptureAt: '2026-09-07T10:05:00.000Z'
+                        lastCaptureAt: '2026-09-07T10:05:00.000Z'
+                    items:
+                      - mediaKey: 64b0c1d2e3f4a5b6c7d8e9f0/sequence-media/5f1a2b3c4d5e6f708192a3b4/c4e8a1d07b2f49e6a3c81590/photo-0.jpg
+                        serialNumber: '00123456789'
+                        sequenceId: c4e8a1d07b2f49e6a3c81590
+                        sequenceName: ward-round
+                        sequenceRunId: run_e4d5c678-9abc-4def-8012-3456789abcde
+                        actionRunId: act_ready_1
+                        iteration: 1
+                        fileSize: 482133
+                        mimeType: image/jpeg
+                        captureAt: '2026-09-07T10:01:00.000Z'
+                        uploadedAt: '2026-09-07T10:01:04.000Z'
+                        expiresAt: '2026-09-14T10:01:04.000Z'
+                        storageRegion: global
+                        isCover: true
+                      - mediaKey: 64b0c1d2e3f4a5b6c7d8e9f0/sequence-media/5f1a2b3c4d5e6f708192a3b4/c4e8a1d07b2f49e6a3c81590/photo-1.jpg
+                        serialNumber: '00123456789'
+                        sequenceId: c4e8a1d07b2f49e6a3c81590
+                        sequenceName: ward-round
+                        sequenceRunId: run_e4d5c678-9abc-4def-8012-3456789abcde
+                        actionRunId: act_partial_2
+                        iteration: 2
+                        fileSize: 501220
+                        mimeType: image/jpeg
+                        captureAt: '2026-09-07T10:05:00.000Z'
+                        uploadedAt: '2026-09-07T10:05:04.000Z'
+                        expiresAt: '2026-09-14T10:05:04.000Z'
+                        storageRegion: global
+                        isCover: true
+        '400':
+          description: The request does not contain `sequenceRunId`, or `iteration` is not a positive integer.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SequenceMediaError'
+              examples:
+                run:
+                  summary: Missing sequenceRunId
+                  value:
+                    error: sequenceRunId is required
+                    error_code: validation_error
+                iteration:
+                  summary: Invalid iteration
+                  value:
+                    error: iteration must be a positive integer
+                    error_code: validation_error
+        '401':
+          description: Missing or invalid token.
+        '403':
+          description: The token does not have `read:sequence:media`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SequenceMediaError'
+              example:
+                error: 'Missing scopes: read:sequence:media'
+                error_code: missing_scope
+        '404':
+          description: The run or the iteration does not exist, or the token cannot access the robot that recorded the iteration.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SequenceMediaError'
+              example:
+                error: Sequence media run not found
+                error_code: not_found
+        '500':
+          description: Unexpected failure while reading the timeline.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SequenceMediaError'
+              example:
+                error: Failed to get sequence media timeline
+                error_code: internal_error
+    delete:
+      tags: [Sequence Media]
+      operationId: deleteSequenceMedia
+      summary: Delete one captured file
+      description: |
+        Deletes one stored file before it expires.
+
+        **Caution:** Confirm that the `mediaKey` is correct. You cannot
+        restore a deleted file.
+
+        Send the `mediaKey` in the JSON request body. Do not put it in the
+        URL.
+
+        **Note:** Some HTTP clients and proxies remove the body from `DELETE`
+        requests. Confirm that your client sends the body. Also send the
+        header `Content-Type: application/json`. This endpoint has no other
+        form. A client that removes the body cannot delete the file.
+
+        Required scope: `delete:sequence:media`
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeleteSequenceMediaRequest'
+            example:
+              mediaKey: 64b0c1d2e3f4a5b6c7d8e9f0/sequence-media/5f1a2b3c4d5e6f708192a3b4/c4e8a1d07b2f49e6a3c81590/photo.jpg
+      responses:
+        '204':
+          description: Temi deleted the file.
+        '400':
+          description: The request does not contain `mediaKey`, or `mediaKey` is empty.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SequenceMediaError'
+              example:
+                error: mediaKey is required
+                error_code: validation_error
+        '401':
+          description: Missing or invalid token.
+        '403':
+          description: The token does not have `delete:sequence:media`, or the file belongs to a robot that the token cannot access.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SequenceMediaError'
+              examples:
+                scope:
+                  summary: Missing scope
+                  value:
+                    error: 'Missing scopes: delete:sequence:media'
+                    error_code: missing_scope
+                robot:
+                  summary: File is outside the token robot scope
+                  value:
+                    error: mediaKey is outside token robot scope
+                    error_code: robot_forbidden
+        '404':
+          description: The `mediaKey` does not exist in the organization.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SequenceMediaError'
+              example:
+                error: Media not found
+                error_code: not_found
+        '500':
+          description: Unexpected failure while deleting media.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SequenceMediaError'
+              example:
+                error: Failed to delete sequence media
+                error_code: internal_error
+
+  /sequence-media/signed-urls:
+    post:
+      tags: [Sequence Media]
+      operationId: signSequenceMediaUrls
+      summary: Get download links
+      description: |
+        Returns a signed download URL for each `mediaKey` that you send.
+        You can send a maximum of 100 `mediaKey` values in one request.
+
+        Each URL is valid for 5 minutes. If the URL expires before the
+        download starts, request a new URL. This 5-minute limit is separate
+        from `expiresAt`. `expiresAt` is the time when Temi deletes the
+        stored file.
+
+        Download each file with HTTP GET on `signedUrl`. Do not send
+        `x-api-key` to that URL.
+
+        **Results**
+
+        - Match each URL by `mediaKey`. Do not use the position in the array.
+        - If a `mediaKey` does not exist, the response omits it. This is not
+          an error.
+        - If you send the same `mediaKey` more than one time, the response
+          contains that key only once.
+
+        The response can contain fewer entries than the request.
+
+        **Access**
+
+        If any `mediaKey` belongs to a robot that the token cannot access,
+        the endpoint returns `403`. The response contains no URLs.
+
+        Required scope: `read:sequence:media`
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SignSequenceMediaRequest'
+            example:
+              mediaKeys:
+                - 64b0c1d2e3f4a5b6c7d8e9f0/sequence-media/5f1a2b3c4d5e6f708192a3b4/c4e8a1d07b2f49e6a3c81590/photo.jpg
+      responses:
+        '200':
+          description: The signed URLs for the keys that exist. Keys that do not exist are omitted. Download each URL with HTTP GET. Do not send `x-api-key`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SignSequenceMediaResponse'
+              example:
+                urls:
+                  - mediaKey: 64b0c1d2e3f4a5b6c7d8e9f0/sequence-media/5f1a2b3c4d5e6f708192a3b4/c4e8a1d07b2f49e6a3c81590/photo.jpg
+                    signedUrl: https://storage.example/object?X-Amz-Expires=300
+        '400':
+          description: '`mediaKeys` is not an array of non-empty strings, or `mediaKeys` contains more than 100 keys.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SequenceMediaError'
+              examples:
+                type:
+                  summary: Invalid mediaKeys
+                  value:
+                    error: mediaKeys must be an array of strings
+                    error_code: validation_error
+                cap:
+                  summary: Too many keys
+                  value:
+                    error: mediaKeys cannot exceed 100
+                    error_code: validation_error
+        '401':
+          description: Missing or invalid token.
+        '403':
+          description: The token does not have `read:sequence:media`, or one or more keys belong to a robot that the token cannot access.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SequenceMediaError'
+              examples:
+                scope:
+                  summary: Missing scope
+                  value:
+                    error: 'Missing scopes: read:sequence:media'
+                    error_code: missing_scope
+                robot:
+                  summary: File is outside the token robot scope
+                  value:
+                    error: mediaKey is outside token robot scope
+                    error_code: robot_forbidden
+        '500':
+          description: Unexpected failure while signing URLs.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SequenceMediaError'
+              example:
+                error: Failed to sign sequence media URLs
+                error_code: internal_error
+
+  /webhooks:
+    post:
+      tags: [Webhooks]
+      operationId: createWebhook
+      summary: Create a webhook
+      description: |
+        Registers an HTTPS endpoint that receives webhook events. In
+        `events`, send the event types that you want to receive. The endpoint
+        receives events only for the robots that this token can access.
+
+        Supported event types:
+
+        | Event type | When Temi sends the event |
+        |---|---|
+        | [`sequence.media.ready`](#operation/deliverSequenceMediaReady) | The media for an iteration is `ready` or `empty`. |
+
+        Temi can add event types later.
+
+        The endpoint must meet the conditions in [Webhooks](#tag/Webhooks).
+
+        **Limits**
+
+        Each token can register a maximum of 5 webhooks. Temi does not check
+        that the URL is unique. A second request with the same URL creates a
+        second webhook. Both webhooks receive events.
+
+        You cannot change the URL or the event list. Delete the webhook and
+        create a new one.
+
+        Temi does not send a test event. The first signed request is a real
+        `sequence.media.ready` event.
+
+        **Caution:** Store the signing secret securely. It is shown only
+        once, in this response. If you lose the secret, create a new one
+        with [`POST /webhooks/{webhookId}/rotate-secret`](#operation/rotateWebhookSecret).
+
+        Required scope: `manage:org:webhooks`
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateWebhookRequest'
+            example:
+              url: https://partner.example/temi/hooks
+              events:
+                - sequence.media.ready
+              description: Ward-round media
+      responses:
+        '201':
+          description: Temi created the webhook. Store the signing secret securely. It is shown only once.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookCreated'
+        '400':
+          description: |
+            One of these conditions. Temi does not return `400` for a private
+            address or a DNS failure. Those checks happen at delivery time.
+
+            - The URL is not valid.
+            - The URL does not use `https`.
+            - The port is not 443 or 8443.
+            - Temi does not support an event type.
+            - `description` is not a string.
+            - The token already has 5 webhooks.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookError'
+              examples:
+                url:
+                  summary: URL must be HTTPS
+                  value:
+                    error: Webhook url must use https
+                    error_code: validation_error
+                port:
+                  summary: Port must be 443 or 8443
+                  value:
+                    error: Webhook url port must be 443 or 8443
+                    error_code: validation_error
+                quota:
+                  summary: Token webhook limit
+                  value:
+                    error: Maximum of 5 webhooks per token
+                    error_code: validation_error
+        '401':
+          description: Missing or invalid token.
+        '403':
+          description: The token does not have `manage:org:webhooks`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookError'
+              example:
+                error: 'Missing scopes: manage:org:webhooks'
+                error_code: missing_scope
+        '500':
+          description: Unexpected failure while creating the webhook.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookError'
+              example:
+                error: Failed to create webhook
+                error_code: internal_error
+    get:
+      tags: [Webhooks]
+      operationId: listWebhooks
+      summary: List webhooks
+      description: |
+        Returns the webhooks that this token created, including disabled
+        webhooks. The list omits webhooks that other tokens created. The list
+        does not contain signing secrets, delivery attempts, or the last error.
+
+        Required scope: `manage:org:webhooks`
+      responses:
+        '200':
+          description: The webhooks that this token created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookListResponse'
+        '401':
+          description: Missing or invalid token.
+        '403':
+          description: The token does not have `manage:org:webhooks`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookError'
+              example:
+                error: 'Missing scopes: manage:org:webhooks'
+                error_code: missing_scope
+        '500':
+          description: Unexpected failure while listing webhooks.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookError'
+
+  /webhooks/{webhookId}:
+    get:
+      tags: [Webhooks]
+      operationId: getWebhook
+      summary: Get a webhook
+      description: |
+        Returns one webhook that this token created. The response does not
+        contain the signing secret.
+
+        To identify the active secret, compare `secretPrefix` with the first
+        8 characters of your stored secret.
+
+        Required scope: `manage:org:webhooks`
+      parameters:
+        - $ref: '#/components/parameters/webhookId'
+      responses:
+        '200':
+          description: The webhook data.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Webhook'
+        '401':
+          description: Missing or invalid token.
+        '403':
+          description: The token does not have `manage:org:webhooks`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookError'
+              example:
+                error: 'Missing scopes: manage:org:webhooks'
+                error_code: missing_scope
+        '404':
+          description: The webhook does not exist, or a different token created the webhook. The response has no body.
+        '500':
+          description: Unexpected failure while reading the webhook.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookError'
+    delete:
+      tags: [Webhooks]
+      operationId: deleteWebhook
+      summary: Delete a webhook
+      description: |
+        Deletes the webhook. After deletion, Temi does not send events to
+        its URL.
+
+        Required scope: `manage:org:webhooks`
+      parameters:
+        - $ref: '#/components/parameters/webhookId'
+      responses:
+        '204':
+          description: Temi deleted the webhook.
+        '401':
+          description: Missing or invalid token.
+        '403':
+          description: The token does not have `manage:org:webhooks`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookError'
+              example:
+                error: 'Missing scopes: manage:org:webhooks'
+                error_code: missing_scope
+        '404':
+          description: The webhook does not exist, or a different token created the webhook. The response has no body.
+        '500':
+          description: Unexpected failure while deleting the webhook.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookError'
+
+  /webhooks/{webhookId}/rotate-secret:
+    post:
+      tags: [Webhooks]
+      operationId: rotateWebhookSecret
+      summary: Rotate a webhook secret
+      description: |
+        Creates a new signing secret. After this request succeeds, Temi
+        signs every new event with the new secret. There is no grace period
+        for the old secret.
+
+        **Caution:** Temi signs new events with the new secret immediately.
+        Do the steps below before the next event. If the endpoint still has
+        only the old secret, it rejects valid events.
+
+        Do these steps:
+
+        1. Send this request. Store the new secret securely. It is shown
+           only once.
+        2. Configure the endpoint to accept the old secret and the new
+           secret.
+        3. Wait 4 minutes. A retry that started before the rotation still
+           uses the old secret. Each attempt of that retry has a new `t`.
+           Those retries end within 4 minutes.
+        4. Remove the old secret from the endpoint.
+
+        If `disabledAt` is not null, this request still returns a new secret.
+        It does not enable the webhook.
+
+        Required scope: `manage:org:webhooks`
+      parameters:
+        - $ref: '#/components/parameters/webhookId'
+      responses:
+        '200':
+          description: Temi created a new secret. Store it securely. It is shown only once.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookCreated'
+        '401':
+          description: Missing or invalid token.
+        '403':
+          description: The token does not have `manage:org:webhooks`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookError'
+              example:
+                error: 'Missing scopes: manage:org:webhooks'
+                error_code: missing_scope
+        '404':
+          description: The webhook does not exist, or a different token created the webhook. The response has no body.
+        '500':
+          description: Unexpected failure while rotating the secret.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookError'
+              example:
+                error: Failed to rotate webhook secret
+                error_code: internal_error
+
+webhooks:
+  sequenceMediaReady:
+    post:
+      tags: [Webhooks]
+      operationId: deliverSequenceMediaReady
+      security: []
+      summary: sequence.media.ready
+      description: |
+        Temi sends this event when the photos and videos for an iteration
+        are available.
+
+        **Example**
+
+        A robot completes iteration 1 of a `ward-round` sequence. The robot
+        takes 6 photos and uploads them. When all 6 photos are uploaded,
+        the Temi backend server sends this event with `mediaStatus: ready`
+        and `mediaCount: 6`.
+        Your system receives the event and fetches the photos.
+
+        To fetch the files, call
+        [`GET /sequence-media`](#operation/getSequenceMediaTimeline) with
+        `sequence.sequenceRunId` and `sequence.iteration`.
+
+        **Notes**
+
+        - If the robot reports zero files, Temi sends this event with
+          `mediaStatus: empty`. There are no files to fetch.
+        - Temi sends a maximum of two events for each iteration. If more
+          files arrive after the first event, Temi sends one follow-up event
+          with `late: true` and a different `eventId`. `mediaCount` in that
+          event is the new total. Fetch the file list again. Do not ignore
+          the follow-up because `sequenceRunId` and `iteration` are unchanged.
+        - Temi does not send events for `pending`, `partial`, or
+          `unconfirmed`. Files can already be available in those statuses.
+          Poll [`GET /sequence-media`](#operation/getSequenceMediaTimeline)
+          to see them. If the status changes from `partial` or `unconfirmed`
+          to `ready`, Temi sends the first event at that time.
+      parameters:
+        - in: header
+          name: X-Temi-Event
+          description: The event type. This value matches `type` in the body.
+          schema:
+            type: string
+            enum: [sequence.media.ready]
+        - in: header
+          name: X-Temi-Delivery
+          description: The identifier of this delivery attempt. It changes on each retry. To detect duplicate events, use `eventId`.
+          schema:
+            type: string
+            format: uuid
+        - in: header
+          name: X-Temi-Signature
+          description: The signature, in the format `t=<timestamp>,v1=<signature>`. To verify it, refer to [Webhooks](#tag/Webhooks).
+          schema:
+            type: string
+            example: t=1788761568,v1=5257a869e7ecebeda32affa62cdca3fa51cad7e77a0e56ff536d0ce8e108d8bd
+        - in: header
+          name: User-Agent
+          schema:
+            type: string
+            example: Temi-Webhook/1.0
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SequenceMediaReadyEvent'
+            example:
+              eventId: wh_media_7f3a9c2e
+              type: sequence.media.ready
+              occurredAt: '2026-09-07T06:12:48.000Z'
+              organizationId: 64b0c1d2e3f4a5b6c7d8e9f0
+              serialNumber: '00123456789'
+              sequence:
+                name: ward-round
+                sequenceId: c4e8a1d07b2f49e6a3c81590
+                sequenceRunId: run_e4d5c678-9abc-4def-8012-3456789abcde
+                iteration: 1
+                totalIterations: 5
+              mediaStatus: ready
+              mediaCount: 6
+              capturedCount: 6
+              plannedMediaCount: 6
+              late: false
+      responses:
+        '200':
+          description: The endpoint accepted the event. Temi accepts every `2xx` status code.
+        '410':
+          description: Temi disables this webhook permanently. To receive events again, create a new webhook.
+        '500':
+          description: A temporary failure. Temi retries when the endpoint returns `408`, `429`, or `5xx`, up to 5 attempts.
+
 components:
   securitySchemes:
     ApiKeyAuth:
@@ -510,6 +1799,14 @@ components:
         minLength: 11
         maxLength: 11
         example: '00123456789'
+    webhookId:
+      name: webhookId
+      in: path
+      required: true
+      description: The `webhookId` from the response that created the webhook.
+      schema:
+        type: string
+        format: uuid
 
   schemas:
     VerifyResponse:
@@ -783,7 +2080,7 @@ components:
             Supported values: `en-US`, `zh-CN`, `zh-HK`, `de-DE`, `ja-JP`, `ko-KR`, `zh-TW`,
             `th-TH`, `he-IL`, `in-ID`, `fr-FR`, `fr-CA`, `ar-XA`, `pt-BR`, `ru-RU`, `es-ES`,
             `es-CO`, `es-AR`, `ca-ES`, `it-IT`, `hi-IN`, `et-EE`, `tr-TR`, `en-IN`, `el-GR`,
-            `vi-VN`, `ms-MY`, `az-AZ`, `ur-PK`.
+            `vi-VN`, `ms-MY`, `az-AZ`, `ur-PK`, `ta-SG`.
             If the locale is unavailable on the robot, speech uses the current system TTS.
           default: ''
         display:
@@ -1027,3 +2324,520 @@ components:
       example:
         error: actions must be a non-empty array
         error_code: validation_error
+
+    CreateWebhookRequest:
+      type: object
+      additionalProperties: false
+      required: [url, events]
+      properties:
+        url:
+          type: string
+          format: uri
+          description: The HTTPS endpoint that receives the events. Use port 443 or port 8443.
+          example: https://partner.example/temi/hooks
+        events:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          description: The event types that the webhook receives. For the supported event types, refer to `POST /webhooks`.
+          items:
+            type: string
+            enum: [sequence.media.ready]
+        description:
+          type: string
+          description: An optional label for your records.
+
+    Webhook:
+      type: object
+      required: [webhookId, url, events, secretPrefix, createdAt, disabledAt]
+      properties:
+        webhookId:
+          type: string
+          format: uuid
+        url:
+          type: string
+          format: uri
+        events:
+          type: array
+          items:
+            type: string
+            enum: [sequence.media.ready]
+        description:
+          type: string
+        secretPrefix:
+          type: string
+          minLength: 8
+          maxLength: 8
+          description: The first 8 characters of the active signing secret. Use this value to identify which secret is active. Temi returns the full secret only when you create the webhook or rotate the secret.
+          example: a1b2c3d4
+        createdAt:
+          type: string
+          format: date-time
+        disabledAt:
+          type: [string, "null"]
+          format: date-time
+          description: The time when Temi disabled the webhook because the endpoint returned `410`. If the webhook is active, the value is `null`. A disabled webhook remains in the list. Temi does not send events to it. You cannot enable it again. Rotating the secret does not enable it.
+
+    WebhookCreated:
+      allOf:
+        - $ref: '#/components/schemas/Webhook'
+        - type: object
+          required: [secret]
+          properties:
+            secret:
+              type: string
+              description: |
+                The signing secret. It is a string of 64 hexadecimal
+                characters.
+
+                Use this string as the HMAC key, encoded as UTF-8. Do not
+                decode the hexadecimal characters.
+
+                Store this signing secret securely. It is shown only once,
+                when you create the webhook or rotate the secret.
+              example: 4f9c2a7e1b8d44c0a6e5f3210abc9def4f9c2a7e1b8d44c0a6e5f3210abc9def
+
+    WebhookListResponse:
+      type: object
+      required: [webhooks]
+      properties:
+        webhooks:
+          type: array
+          items:
+            $ref: '#/components/schemas/Webhook'
+
+    SequenceMediaReadyEvent:
+      type: object
+      additionalProperties: false
+      required:
+        - eventId
+        - type
+        - occurredAt
+        - organizationId
+        - serialNumber
+        - sequence
+        - mediaStatus
+        - mediaCount
+        - capturedCount
+        - late
+      description: |
+        The body of the `sequence.media.ready` event. It does not contain
+        download URLs. Temi omits optional fields. It does not send `null`
+        for them.
+      properties:
+        eventId:
+          type: string
+          description: |
+            The identifier of this event. Retries keep this value. A follow-up
+            for the same iteration has a different value and `late: true`.
+            Do not ignore events by `sequenceRunId` and `iteration`.
+        type:
+          type: string
+          enum: [sequence.media.ready]
+        occurredAt:
+          type: string
+          format: date-time
+          description: The time when Temi created the event. The value does not change between retries. The signature timestamp `t` does change on each attempt.
+        organizationId:
+          type: string
+          description: The organization id. This value matches the organization id from `GET /verify`.
+        serialNumber:
+          type: string
+          pattern: '^[0-9]{11}$'
+          minLength: 11
+          maxLength: 11
+          example: '00123456789'
+          description: The serial number of the robot that recorded the files.
+        sequence:
+          type: object
+          additionalProperties: false
+          required: [sequenceId, sequenceRunId, iteration]
+          description: The sequence, the run, and the iteration that produced the files.
+          properties:
+            name:
+              type: string
+              description: The sequence name. Temi omits this field when the name is not available. The value is not `null`.
+            sequenceId:
+              type: string
+              description: The Temi Center sequence id. This is not the `sequenceId` that `POST /sequences/play` returns.
+            sequenceRunId:
+              type: string
+              description: The run identifier. Every iteration of the run has the same value. Pass it with `iteration` to fetch the file list.
+            iteration:
+              type: integer
+              minimum: 1
+              description: The iteration number in the run. The first iteration is `1`.
+            totalIterations:
+              type: integer
+              description: |
+                The total number of iterations in the run, including the
+                first iteration. If the sequence repeats N times after the
+                first pass, the value is `N + 1`. A value of `-1` means that
+                the sequence repeats until an operator stops it. Temi omits
+                this field when the robot has not reported the total. The
+                value is not `null`. On `GET /sequence-media/runs` and
+                `GET /sequence-media`, the same unknown total is `null`.
+        mediaStatus:
+          type: string
+          enum: [ready, empty]
+          description: |
+            - `ready`: Every file that the robot reported is uploaded.
+            - `empty`: The iteration is complete, and the robot reported zero files.
+        mediaCount:
+          type: integer
+          minimum: 0
+          description: |
+            The number of uploaded files for this iteration at the time of
+            the event. In a follow-up event, this number includes the files
+            from the first event.
+        capturedCount:
+          type: integer
+          minimum: 0
+          description: The number of files that the robot reported for this iteration.
+        plannedMediaCount:
+          type: integer
+          minimum: 0
+          description: The number of files that the sequence is configured to record. Temi omits this field when it does not know the number. The value is not `null`. Temi does not use this value to calculate the status.
+        late:
+          type: boolean
+          description: |
+            - `false`: This is the first event for the iteration.
+            - `true`: This is the follow-up event. It has a different `eventId`. Temi sends it only once, and only if more files arrive after the first event.
+
+            Polling responses do not include this field.
+
+    WebhookError:
+      type: object
+      additionalProperties: false
+      required: [error, error_code]
+      properties:
+        error:
+          type: string
+          example: Webhook url must use https
+        error_code:
+          type: string
+          enum: [validation_error, missing_scope, internal_error]
+          example: validation_error
+
+    SequenceMediaRun:
+      type: object
+      required:
+        - sequenceRunId
+        - serialNumber
+        - sequenceId
+        - iteration
+        - mediaStatus
+        - capturedCount
+        - registeredCount
+        - mediaCount
+        - createdAt
+      description: |
+        The status of one iteration of a run. Temi calculates `mediaStatus`
+        when it receives the request.
+      properties:
+        sequenceRunId:
+          type: string
+        serialNumber:
+          type: string
+          pattern: '^[0-9]{11}$'
+          minLength: 11
+          maxLength: 11
+          example: '00123456789'
+        sequenceId:
+          type: string
+          description: The Temi Center sequence id.
+        iteration:
+          type: integer
+          minimum: 1
+          description: The iteration number in the run. The first iteration is `1`.
+        totalIterations:
+          type: [integer, "null"]
+          description: The total number of iterations in the run, including the first iteration. If the sequence repeats N times after the first pass, the value is `N + 1`. `-1` means the sequence repeats until an operator stops it. `null` means the robot has not reported the total yet. `null` is not another form of `-1`. In the webhook event, Temi omits this field instead of sending `null`.
+        mediaStatus:
+          type: string
+          enum: [pending, ready, partial, empty, unconfirmed]
+          description: |
+            - `pending`: The robot has not reported the capture count, or the uploads are not complete.
+            - `ready`: Every file that the robot reported is uploaded.
+            - `partial`: The robot reported the capture count more than 15 minutes ago, and some files are not uploaded. The status can change to `ready`.
+            - `unconfirmed`: The robot has not reported a capture count for more than 30 minutes. The status can change to `ready`.
+            - `empty`: The iteration is complete, and the robot reported zero files.
+
+            For the full definitions and the recommended actions, refer to [Sequence Media](#tag/Sequence-Media).
+        capturedCount:
+          type: [integer, "null"]
+          minimum: 0
+          description: The number of files that the robot reported. The value is `null` until the robot reports the count.
+        registeredCount:
+          type: integer
+          minimum: 0
+          description: The number of reported files that are uploaded.
+        mediaCount:
+          type: integer
+          minimum: 0
+          description: |
+            - In `GET /sequence-media/runs`, this value is the same as `registeredCount`.
+            - In `GET /sequence-media`, this value is the number of stored files that you can download now. If files were deleted, this number can be lower than `registeredCount`.
+        plannedMediaCount:
+          type: [integer, "null"]
+          minimum: 0
+          description: The number of files that the sequence is configured to record. `null` means Temi does not know the number. In the webhook event, Temi omits this field instead of sending `null`. Temi does not use this value to calculate `mediaStatus`.
+        createdAt:
+          type: string
+          format: date-time
+          description: The time when Temi first recorded the iteration. The `from` and `to` filters use this time.
+
+    SequenceMediaRunListResponse:
+      type: object
+      required: [runs]
+      properties:
+        runs:
+          type: array
+          items:
+            $ref: '#/components/schemas/SequenceMediaRun'
+
+    SequenceMediaTimeline:
+      type: object
+      required: [run, iterations, actionRuns, items]
+      properties:
+        run:
+          $ref: '#/components/schemas/SequenceMediaCatalogRun'
+        iterations:
+          type: array
+          description: |
+            The status of each iteration in this result. Temi sorts the
+            entries by `iteration` in ascending order. If you pass
+            `iteration`, the array contains one entry.
+          items:
+            $ref: '#/components/schemas/SequenceMediaRun'
+        actionRuns:
+          type: array
+          description: The camera steps that have one or more stored files.
+          items:
+            $ref: '#/components/schemas/SequenceMediaActionRun'
+        items:
+          type: array
+          description: The stored files.
+          items:
+            $ref: '#/components/schemas/SequenceMediaItem'
+
+    SequenceMediaCatalogRun:
+      type: object
+      additionalProperties: false
+      description: |
+        A summary of the stored files in the `GET /sequence-media` result.
+        This object does not contain `mediaStatus`. Read the status from
+        `iterations`.
+
+        If Temi has not stored files, the file fields are `null` or `0`.
+      required:
+        - sequenceRunId
+        - serialNumber
+        - sequenceId
+        - sequenceName
+        - previewCoverMediaKey
+        - mediaCount
+        - actionRunCount
+        - firstCaptureAt
+        - lastCaptureAt
+      properties:
+        sequenceRunId:
+          type: string
+        serialNumber:
+          type: string
+          pattern: '^[0-9]{11}$'
+          minLength: 11
+          maxLength: 11
+          example: '00123456789'
+        sequenceId:
+          type: string
+        sequenceName:
+          type: [string, "null"]
+          description: The sequence name. The value is `null` if Temi has not stored files.
+        previewCoverMediaKey:
+          type: [string, "null"]
+          description: |
+            The `mediaKey` of the earliest file in this result. Use this file
+            as the thumbnail. If you passed `iteration`, the thumbnail is for
+            that iteration. To fetch a URL, send this key to
+            `POST /sequence-media/signed-urls`.
+        mediaCount:
+          type: integer
+          minimum: 0
+          description: The number of stored files in this result.
+        actionRunCount:
+          type: integer
+          minimum: 0
+          description: The number of camera steps in this result that have one or more stored files.
+        firstCaptureAt:
+          type: [string, "null"]
+          format: date-time
+          description: The capture time of the earliest stored file in this result.
+        lastCaptureAt:
+          type: [string, "null"]
+          format: date-time
+          description: The capture time of the latest stored file in this result.
+
+    SequenceMediaActionRun:
+      type: object
+      description: One camera step in an iteration, with a summary of its files.
+      required: [actionRunId, sequenceRunId, mediaCount]
+      properties:
+        actionRunId:
+          type: string
+          description: The camera step identifier. All items from this camera step have the same `actionRunId`.
+        sequenceRunId:
+          type: string
+        coverMediaKey:
+          type: [string, "null"]
+          description: |
+            The `mediaKey` of the earliest file from this camera step. Use
+            this file as the thumbnail for the camera step. In `items`, this
+            file has `isCover` set to `true`.
+        mediaCount:
+          type: integer
+          minimum: 0
+          description: The number of stored files from this camera step.
+        firstCaptureAt:
+          type: [string, "null"]
+          format: date-time
+        lastCaptureAt:
+          type: [string, "null"]
+          format: date-time
+
+    SequenceMediaItem:
+      type: object
+      description: One stored photo or video. To fetch a download URL, send `mediaKey` to `POST /sequence-media/signed-urls`.
+      required:
+        - mediaKey
+        - serialNumber
+        - sequenceId
+        - sequenceName
+        - sequenceRunId
+        - actionRunId
+        - iteration
+        - fileSize
+        - mimeType
+        - captureAt
+        - uploadedAt
+        - expiresAt
+        - storageRegion
+        - isCover
+      properties:
+        mediaKey:
+          type: string
+          description: The storage key of one photo or video. Copy it from this response. Do not build the key yourself.
+        serialNumber:
+          type: string
+          pattern: '^[0-9]{11}$'
+          minLength: 11
+          maxLength: 11
+          example: '00123456789'
+        sequenceId:
+          type: string
+        sequenceName:
+          type: string
+        sequenceRunId:
+          type: string
+        actionRunId:
+          type: string
+        iteration:
+          type: integer
+          minimum: 1
+          description: The iteration in which the robot recorded this file. The first iteration is `1`.
+        fileSize:
+          type: integer
+          minimum: 0
+          description: The file size in bytes.
+        mimeType:
+          type: string
+          description: |
+            The MIME type of the stored file. The usual values are
+            `image/jpeg` and `video/mp4`. Other possible values are
+            `image/png`, `image/gif`, `image/webp`, `image/bmp`,
+            `video/quicktime`, `video/x-msvideo`, `video/x-matroska`,
+            `video/x-flv`, `video/mp2t`, and `video/mpeg`.
+        captureAt:
+          type: string
+          format: date-time
+          description: The time when the robot recorded the file.
+        uploadedAt:
+          type: string
+          format: date-time
+          description: The time when the upload completed.
+        expiresAt:
+          type: string
+          format: date-time
+          description: |
+            The time when Temi deletes the stored file. This time is
+            approximately 7 days after the upload. It is not the 5-minute
+            expiry of the URLs from
+            [`POST /sequence-media/signed-urls`](#operation/signSequenceMediaUrls).
+        storageRegion:
+          type: string
+          enum: [chn, global]
+          description: |
+            The storage region. `chn` is mainland China. `global` is all other
+            regions. You do not need this value to download a file. Signed
+            URLs point to the correct region.
+        isCover:
+          type: boolean
+          description: |
+            `true` if this file is the earliest file of its camera step. Use
+            it as the thumbnail for that camera step. The same key is
+            `SequenceMediaActionRun.coverMediaKey`. The thumbnail for the full
+            result is `previewCoverMediaKey`. That thumbnail can come from a
+            different camera step.
+
+    DeleteSequenceMediaRequest:
+      type: object
+      additionalProperties: false
+      required: [mediaKey]
+      properties:
+        mediaKey:
+          type: string
+          minLength: 1
+
+    SignSequenceMediaRequest:
+      type: object
+      additionalProperties: false
+      required: [mediaKeys]
+      properties:
+        mediaKeys:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+            minLength: 1
+
+    SignSequenceMediaResponse:
+      type: object
+      required: [urls]
+      properties:
+        urls:
+          type: array
+          description: |
+            One entry for each file that exists. The list omits keys that do
+            not exist. Match each entry by `mediaKey`. Each URL expires after
+            5 minutes.
+          items:
+            type: object
+            required: [mediaKey, signedUrl]
+            properties:
+              mediaKey:
+                type: string
+              signedUrl:
+                type: string
+                format: uri
+
+    SequenceMediaError:
+      type: object
+      additionalProperties: false
+      required: [error, error_code]
+      properties:
+        error:
+          type: string
+        error_code:
+          type: string
+          enum: [validation_error, missing_scope, robot_forbidden, not_found, internal_error]
+          example: validation_error

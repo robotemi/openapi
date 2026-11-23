@@ -12,6 +12,46 @@
       padding: 0;
       margin: 0;
     }
+    .api-content pre {
+      overflow-x: auto;
+    }
+    .api-content pre code {
+      white-space: pre;
+      word-break: normal;
+    }
+    .api-content table:not([class]) th:first-child,
+    .api-content table:not([class]) td:first-child,
+    .api-content table:not([class]) th:first-child code,
+    .api-content table:not([class]) td:first-child code {
+      white-space: nowrap;
+      word-break: normal;
+    }
+    .mermaid-fold {
+      margin: 8px 0 16px;
+      border: 1px solid rgba(38, 50, 56, 0.15);
+      border-radius: 4px;
+    }
+    .mermaid-fold > summary {
+      cursor: pointer;
+      padding: 8px 12px;
+      font-weight: 600;
+    }
+    .mermaid-fold > summary:focus-visible {
+      outline: 2px solid #32329f;
+      outline-offset: -2px;
+    }
+    .mermaid-diagram {
+      display: flex;
+      justify-content: center;
+      margin: 0;
+      padding: 4px 8px 12px;
+      overflow-x: auto;
+    }
+    .mermaid-diagram svg {
+      max-width: 100%;
+      height: auto;
+      overflow: visible;
+    }
   </style>
   {{{redocHead}}}
   {{#unless disableGoogleFont}}<link href="https://fonts.googleapis.com/css?family=Montserrat:300,400,700|Roboto:300,400,700" rel="stylesheet">{{/unless}}
@@ -19,6 +59,74 @@
 
 <body>
   {{{redocHTML}}}
+  <script type="module">
+    import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
+    // antiscript keeps <br/> in labels and strips script tags. strict would show the tags as text.
+    mermaid.initialize({
+      startOnLoad: false,
+      securityLevel: 'antiscript',
+      themeVariables: { fontSize: '14px' },
+      flowchart: {
+        useMaxWidth: false,
+        htmlLabels: true,
+        padding: 8,
+        nodeSpacing: 16,
+        rankSpacing: 22,
+        diagramPadding: 8,
+        wrappingWidth: 180,
+        subGraphTitleMargin: { top: 4, bottom: 8 }
+      }
+    });
+    let rendering = false;
+    const render = async () => {
+      if (rendering) return;
+      const nodes = [...document.querySelectorAll('code.language-mermaid:not([data-rendered])')];
+      if (!nodes.length) return;
+      rendering = true;
+      try {
+        for (const node of nodes) {
+          node.dataset.rendered = '1';
+          const id = 'm-' + Math.random().toString(36).slice(2);
+          try {
+            const source = node.textContent.trim();
+            const fold = (source.match(/^%%\s*fold:\s*(.+)$/m) || [])[1];
+            const noFold = /^%%\s*nofold\s*$/m.test(source);
+            const { svg } = await mermaid.render(id, source);
+            const wrap = document.createElement('div');
+            wrap.className = 'mermaid-diagram';
+            wrap.innerHTML = svg;
+            const svgEl = wrap.querySelector('svg');
+            const box = svgEl && svgEl.viewBox && svgEl.viewBox.baseVal;
+            if (svgEl && box && box.width) {
+              svgEl.setAttribute('width', String(box.width));
+              svgEl.style.maxWidth = '100%';
+              svgEl.style.height = 'auto';
+            }
+            if (noFold || !fold) {
+              node.parentElement.replaceWith(wrap);
+              continue;
+            }
+            const details = document.createElement('details');
+            details.className = 'mermaid-fold';
+            const summary = document.createElement('summary');
+            summary.textContent = fold.trim();
+            details.appendChild(summary);
+            details.appendChild(wrap);
+            node.parentElement.replaceWith(details);
+          } catch (err) {
+            console.error('mermaid render failed', err);
+            delete node.dataset.rendered;
+          }
+        }
+      } finally {
+        rendering = false;
+      }
+    };
+    render();
+    new MutationObserver(() => {
+      if (document.querySelector('code.language-mermaid:not([data-rendered])')) render();
+    }).observe(document.body, { childList: true, subtree: true });
+  </script>
 </body>
 
 </html>
