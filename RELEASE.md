@@ -1,13 +1,13 @@
 # Release
 
-How to publish the Temi Partner API docs site (Redoc on Vercel).
+How to publish the Temi Partner API docs site (Redoc on Cloudflare Pages).
 
 ## Source of truth
 
 | Artifact | Source |
 |----------|--------|
 | API contract / Redoc content | `temi-partner.openapi.yaml` |
-| Static docs site | Built from this repository and hosted on Vercel |
+| Static docs site | Built from this repository and hosted on Cloudflare Pages project `openapi-docs` |
 | Postman Collection / scripts | Postman (derived from the YAML; not the formal contract) |
 
 When changing the API or docs, **edit `temi-partner.openapi.yaml` first**, then publish the docs site. Sync Postman afterward if needed.
@@ -17,13 +17,18 @@ When changing the API or docs, **edit `temi-partner.openapi.yaml` first**, then 
 | Environment | URL |
 |-------------|-----|
 | Production (custom domain) | https://openapi-docs.robotemi.com |
-| Production (Vercel default) | https://temi-openapi-docs.vercel.app |
+| Production (Pages default) | https://openapi-docs-4wn.pages.dev |
+
+The Pages project is connected to this GitHub repository on the Cloudflare account `temi`. Production branch is `master`.
 
 ## Prerequisites
 
-- Node.js (18+ recommended)
-- [Vercel CLI](https://vercel.com/docs/cli) installed and authenticated
-- This repository linked to the Vercel project that serves the docs site
+- Node.js 24 (for local preview / manual builds)
+- Cloudflare Pages project linked to `robotemi/openapi` with Build configuration:
+  - Framework preset: None
+  - Build command: `npm run build`
+  - Build output directory: `public`
+  - Production branch: `master`
 
 ## Local preview
 
@@ -36,16 +41,16 @@ npm run build && npm run preview   # preview the same static output as productio
 
 ## Production release
 
-Git (normal path): merge or push to `master`. Vercel builds `public/` per `vercel.json` and aliases https://openapi-docs.robotemi.com.
+Git (normal path): merge or push to `master`. Cloudflare Builds runs `npm run build` and publishes `public/` to the Pages project. That deployment aliases https://openapi-docs.robotemi.com.
 
-Pull requests only create **preview** deployments; they do not update the custom domain.
+Demo-only commits stay on the GitHub Pages workflow (`.github/workflows/pages-demos.yml`).
 
-CLI fallback:
+CLI fallback (when you need an out-of-band upload):
 
 ```bash
-npm install
+npm ci
 npm run build
-vercel deploy --prod --yes
+npx wrangler pages deploy public --project-name openapi-docs --branch master
 ```
 
 After deploy, open https://openapi-docs.robotemi.com and verify:
@@ -54,7 +59,6 @@ After deploy, open https://openapi-docs.robotemi.com and verify:
 - [ ] Changed paths / schemas / descriptions appear
 - [ ] Logo, favicon, and Run in Postman button work
 - [ ] Custom domain HTTPS is OK
-
 
 ## Postman (optional, after publish)
 
@@ -68,6 +72,6 @@ Do not treat Postman-only field edits as formal API changes; write those back to
 
 ## Rollback
 
-In the Vercel project dashboard, open a previous Production deployment and promote it to Production.
+In the Cloudflare Pages project, open a previous production deployment and roll it back.
 
-Or restore a known-good file state locally and run `vercel deploy --prod --yes` again.
+Or restore a known-good file state locally and run `npx wrangler pages deploy public --project-name openapi-docs --branch master` again.
