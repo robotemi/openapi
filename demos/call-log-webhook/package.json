@@ -1,0 +1,13 @@
+{
+  "name": "call-log-webhook-demo",
+  "private": true,
+  "type": "module",
+  "description": "Local temi Partner OpenAPI call-log + webhook receiver demo (ngrok → :8081)",
+  "scripts": {
+    "start": "node server.mjs",
+    "dev": "node --watch server.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>temi OpenAPI — call log + webhook demo</title>
+    <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+    <main>
+        <header>
+            <h1>Call log OpenAPI + webhook</h1>
+            <p>
+                Local Partner demo: register an HTTPS webhook (ngrok → this port),
+                receive thin <code>call.log.*</code> events, then
+                <code>GET /call-logs/{id}/transcript</code>.
+                The OAT stays in this browser and is sent only to temi OpenAPI.
+            </p>
+        </header>
+
+        <section class="panel">
+            <h2>1. Token</h2>
+            <label for="env">Environment</label>
+            <select id="env">
+                <option value="integration" selected>integration (integration.dev.temi.cloud)</option>
+                <option value="production">production (api.robotemi.com)</option>
+                <option value="production-cn">production-cn (api.robotemi.cn)</option>
+            </select>
+            <label for="token">Organization Access Token</label>
+            <input id="token" type="text" name="oat" autocomplete="off" spellcheck="false"
+                   autocapitalize="off" autocorrect="off" data-1p-ignore data-lpignore="true"
+                   data-form-type="other" placeholder="paste OAT (read:call:log required; manage:org:webhooks optional)">
+            <div class="row">
+                <button id="verify" type="button">Verify</button>
+                <button id="clear-token" type="button" class="secondary">Clear token</button>
+            </div>
+            <p id="verify-status" class="status" hidden></p>
+            <pre id="verify-out" class="code" hidden></pre>
+        </section>
+
+        <section class="panel">
+            <h2>2. Webhook receiver</h2>
+            <p class="hint">
+                Public URL must be HTTPS on port 443 or 8443.
+                Example tunnel:
+                <code>ngrok http 8081</code>
+                → register
+                <code>https://….ngrok-free.app/webhook</code>
+            </p>
+            <label for="public-url">Public webhook URL</label>
+            <input id="public-url" type="url" spellcheck="false"
+                   placeholder="https://&lt;ngrok-host&gt;.ngrok-free.app/webhook"
+                   value="">
+            <label for="webhook-desc">Description (optional)</label>
+            <input id="webhook-desc" type="text" value="call-log demo local">
+            <div class="row">
+                <button id="register-webhook" type="button">Register webhook</button>
+                <button id="list-webhooks" type="button" class="secondary">List webhooks</button>
+                <button id="delete-webhook" type="button" class="secondary">Delete selected</button>
+            </div>
+            <p id="webhook-status" class="status" hidden></p>
+            <label for="secret">Signing secret (shown once on create — paste if you already have one)</label>
+            <input id="secret" type="text" spellcheck="false" autocomplete="off" data-1p-ignore>
+            <div class="row">
+                <button id="save-secret" type="button" class="secondary">Save secret to local receiver</button>
+                <span id="secret-state" class="pill">secret: none</span>
+            </div>
+            <pre id="webhook-out" class="code" hidden></pre>
+        </section>
+
+        <section class="panel">
+            <h2>3. Live events</h2>
+            <div class="row">
+                <span id="sse-state" class="pill">sse: connecting</span>
+                <button id="clear-events" type="button" class="secondary">Clear feed</button>
+                <button id="simulate-tx" type="button" class="secondary">Simulate transcription.ready</button>
+                <button id="simulate-an" type="button" class="secondary">Simulate analysis.ready</button>
+            </div>
+            <div id="event-feed" class="feed"></div>
+        </section>
+
+        <section class="panel">
+            <h2>4. Fetch call log / transcript</h2>
+            <div class="grid2">
+                <div>
+                    <label for="channel-id">channelId</label>
+                    <input id="channel-id" type="text" spellcheck="false" placeholder="from webhook body">
+                </div>
+                <div>
+                    <label for="call-log-id">callLogId</label>
+                    <input id="call-log-id" type="text" spellcheck="false" placeholder="24-char hex">
+                </div>
+            </div>
+            <div class="grid2">
+                <div>
+                    <label for="serial">serialNumber (list fallback)</label>
+                    <input id="serial" type="text" spellcheck="false">
+                </div>
+                <div class="grid2">
+                    <div>
+                        <label for="from">from (ISO)</label>
+                        <input id="from" type="text" spellcheck="false" placeholder="2026-12-01T00:00:00.000Z">
+                    </div>
+                    <div>
+                        <label for="to">to (ISO)</label>
+                        <input id="to" type="text" spellcheck="false" placeholder="2026-12-15T00:00:00.000Z">
+                    </div>
+                </div>
+            </div>
+            <div class="row">
+                <button id="list-logs" type="button">List call logs</button>
+                <button id="get-log" type="button" class="secondary">GET call log</button>
+                <button id="get-transcript" type="button">GET transcript</button>
+            </div>
+            <p id="fetch-status" class="status" hidden></p>
+            <pre id="fetch-out" class="code" hidden></pre>
+        </section>
+    </main>
+    <script type="module" src="./app.js"></script>
+</body>
+</html>

@@ -32,6 +32,7 @@ Official static host: [https://robotemi.github.io/openapi/](https://robotemi.git
 |------|------|--------|
 | [mvp-frontend-only](mvp-frontend-only/) | Client-only (browser → temi API) | [https://robotemi.github.io/openapi/mvp-frontend-only/](https://robotemi.github.io/openapi/mvp-frontend-only/) |
 | [temi-openapi-scenario-runner](temi-openapi-scenario-runner/) | Client-only (Vite/TypeScript, browser → temi API) | [https://robotemi.github.io/openapi/temi-openapi-scenario-runner/](https://robotemi.github.io/openapi/temi-openapi-scenario-runner/) |
+| [call-log-webhook](call-log-webhook/) | Local Node receiver + browser UI (ngrok → `:8081`, call-log OpenAPI + webhooks) | Not on Pages (`vercel.json` skip). Run `npm start` locally. |
 
 ## Contributing
 

@@ -1,0 +1,3 @@
+{
+  "comment": "Present so demos/assemble-pages.sh skips this folder. Local Node + ngrok demo, not a static Pages app."
+}
