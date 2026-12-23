@@ -8,9 +8,9 @@ How to publish the Temi Partner API docs site (Redoc on Cloudflare Pages).
 |----------|--------|
 | API contract / Redoc content | `temi-partner.openapi.yaml` |
 | Static docs site | Built from this repository and hosted on Cloudflare Pages project `openapi-docs` |
-| Postman Collection / scripts | Postman (derived from the YAML; not the formal contract) |
+| Postman Collection / scripts | Derived from the YAML by `.github/workflows/sync-postman.yml` (not the formal contract) |
 
-When changing the API or docs, **edit `temi-partner.openapi.yaml` first**, then publish the docs site. Sync Postman afterward if needed.
+When changing the API or docs, **edit `temi-partner.openapi.yaml` first**, then publish the docs site. Postman sync runs automatically on `master` when the YAML changes.
 
 ## URLs
 
@@ -65,15 +65,32 @@ The published spec URL is suitable for tools that import OpenAPI from a URL (for
 `https://hoppscotch.io/import?type=openapi&url=https://openapi-docs.robotemi.com/temi-partner.openapi.yaml`).
 Hoppscotch maps only `servers[0]` into a collection `baseUrl`; it does not create one Environment per server.
 
-## Postman (optional, after publish)
+## Postman (automated on `master`)
 
-OpenAPI is the contract source. Postman may hold tests, pre/post scripts, and other items YAML cannot express.
+OpenAPI is the contract source. GitHub Action **Sync Postman collection** regenerates the Public Collection in place so the **Run in Postman** button (same collection UID) stays valid.
 
-1. Re-import / update the Public Collection from the latest `temi-partner.openapi.yaml`
-2. Confirm the **Run in Postman** button still targets that Public Collection (in YAML `info.description`)
-3. Maintain environments (e.g. `baseUrl`, Production) in Postman
+| GitHub | Value |
+|--------|--------|
+| Secret `POSTMAN_API_KEY` | Bot/service account API key with Editor on the public workspace |
+| Variable `POSTMAN_COLLECTION_UID` | `29112374-68abae79-e9d0-4cba-b081-63d04714c268` (must match YAML button) |
+| Variable `POSTMAN_WORKSPACE_ID` | `266fefc3-122e-4a2d-9285-1605d419570e` |
+| Variables `POSTMAN_ENV_PRODUCTION_UID` / `POSTMAN_ENV_PRODUCTION_CN_UID` / `POSTMAN_ENV_INTEGRATION_UID` | Optional; if omitted, the script matches env **names** `Production`, `Production-CN`, `Integration` |
 
-Do not treat Postman-only field edits as formal API changes; write those back to the YAML first.
+Local:
+
+```bash
+npm ci
+npm run sync-postman:dry-run          # convert + validate only
+# with secrets in the environment:
+npm run sync-postman                  # PUT collection (+ sync envs)
+npm run sync-postman -- --create-envs # also create missing envs in the workspace
+```
+
+Rules:
+
+- Do not edit paths/schemas in the Postman UI; change the YAML and let CI overwrite the collection.
+- Do not create a new Public Collection (UID change breaks the Run in Postman link in `temi-partner.openapi.yaml`).
+- Postman-only scripts/tests do not belong on this Public Collection unless you accept that the next sync may remove them.
 
 ## Rollback
 

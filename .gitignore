@@ -5,3 +5,4 @@ _site/
 .DS_Store
 *.log
 .vercel
+tmp-postman-collection.json
