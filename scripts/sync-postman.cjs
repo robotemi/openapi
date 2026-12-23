@@ -8,17 +8,19 @@
  *
  * Env:
  *   POSTMAN_API_KEY              required unless --dry-run
- *   POSTMAN_COLLECTION_UID       required unless --dry-run
- *   POSTMAN_WORKSPACE_ID         optional; used to create missing envs
+ *   POSTMAN_COLLECTION_UID       required unless --dry-run or --create-collection
+ *   POSTMAN_WORKSPACE_ID         required to create collection/envs; used to list
  *   POSTMAN_ENV_PRODUCTION_UID   optional; match by name if omitted
  *   POSTMAN_ENV_PRODUCTION_CN_UID
  *   POSTMAN_ENV_INTEGRATION_UID
  *
  * Flags:
- *   --dry-run       convert + validate only; write artifact; no Postman writes
- *   --skip-envs     do not create/update environments
- *   --create-envs   create missing envs in POSTMAN_WORKSPACE_ID
- *   --out <path>    write generated collection JSON (default: tmp under cwd)
+ *   --dry-run            convert + validate only; write artifact; no Postman writes
+ *   --skip-envs          do not create/update environments
+ *   --create-envs        create missing envs in POSTMAN_WORKSPACE_ID
+ *   --create-collection  POST a new collection in the workspace when UID is
+ *                        missing or returns 404 (then print the new UID)
+ *   --out <path>         write generated collection JSON (default: tmp under cwd)
  */
 
 'use strict';
@@ -45,6 +47,7 @@ function parseArgs(argv) {
     dryRun: false,
     skipEnvs: false,
     createEnvs: false,
+    createCollection: false,
     out: path.join(ROOT, 'tmp-postman-collection.json'),
   };
   for (let i = 0; i < argv.length; i++) {
@@ -52,9 +55,10 @@ function parseArgs(argv) {
     if (a === '--dry-run') args.dryRun = true;
     else if (a === '--skip-envs') args.skipEnvs = true;
     else if (a === '--create-envs') args.createEnvs = true;
+    else if (a === '--create-collection') args.createCollection = true;
     else if (a === '--out') args.out = path.resolve(argv[++i]);
     else if (a === '--help' || a === '-h') {
-      console.log(fs.readFileSync(__filename, 'utf8').split('\n').slice(2, 24).join('\n'));
+      console.log(fs.readFileSync(__filename, 'utf8').split('\n').slice(2, 28).join('\n'));
       process.exit(0);
     } else {
       fail(`Unknown argument: ${a}`);
@@ -143,7 +147,7 @@ function serversFromSpec(doc) {
   });
 }
 
-async function postman(apiKey, method, apiPath, body) {
+async function postmanRaw(apiKey, method, apiPath, body) {
   const res = await fetch(`${API_BASE}${apiPath}`, {
     method,
     headers: {
@@ -160,10 +164,47 @@ async function postman(apiKey, method, apiPath, body) {
   } catch {
     json = { raw: text };
   }
-  if (!res.ok) {
-    fail(`Postman ${method} ${apiPath} → ${res.status}: ${text.slice(0, 800)}`);
+  return { ok: res.ok, status: res.status, json, text };
+}
+
+async function postman(apiKey, method, apiPath, body) {
+  const { ok, status, json, text } = await postmanRaw(apiKey, method, apiPath, body);
+  if (!ok) {
+    fail(`Postman ${method} ${apiPath} → ${status}: ${text.slice(0, 800)}`);
   }
   return json;
+}
+
+async function listWorkspaceCollections(apiKey, workspaceId) {
+  const q = workspaceId ? `?workspace=${encodeURIComponent(workspaceId)}` : '';
+  const data = await postman(apiKey, 'GET', `/collections${q}`);
+  return data.collections || [];
+}
+
+function formatCollectionHint(collections) {
+  if (!collections.length) return '(none visible to this API key)';
+  return collections
+    .map((c) => `  - ${c.name}  uid=${c.uid}${c.isPublic ? '  (public)' : ''}`)
+    .join('\n');
+}
+
+function runInPostmanUrl(uid, workspaceId) {
+  const base = `https://app.getpostman.com/run-collection/${uid}`;
+  if (!workspaceId) return base;
+  const collectionUrl = encodeURIComponent(
+    `entityId=${uid}&entityType=collection&workspaceId=${workspaceId}`,
+  );
+  return `${base}?action=collection%2Ffork&source=rip_markdown&collection-url=${collectionUrl}`;
+}
+
+function printNewUidInstructions(uid, workspaceId) {
+  console.log('');
+  console.log('sync-postman: next steps (collection UID changed):');
+  console.log(`  1. Set GitHub Actions variable POSTMAN_COLLECTION_UID=${uid}`);
+  console.log('  2. Update the Run in Postman markdown link in temi-partner.openapi.yaml to:');
+  console.log(`     ${runInPostmanUrl(uid, workspaceId)}`);
+  console.log('  3. Ensure the collection (and workspace) stay Public for the button.');
+  console.log('');
 }
 
 function envUidMapFromProcess() {
@@ -265,12 +306,80 @@ async function main() {
   }
 
   const apiKey = process.env.POSTMAN_API_KEY;
-  const collectionUid = process.env.POSTMAN_COLLECTION_UID;
+  let collectionUid = process.env.POSTMAN_COLLECTION_UID || '';
+  const workspaceId = process.env.POSTMAN_WORKSPACE_ID || '';
   if (!apiKey) fail('POSTMAN_API_KEY is required (or use --dry-run)');
-  if (!collectionUid) fail('POSTMAN_COLLECTION_UID is required (or use --dry-run)');
+  if (!collectionUid && !args.createCollection) {
+    fail('POSTMAN_COLLECTION_UID is required (or pass --create-collection)');
+  }
 
-  // Drop converter-generated id so Postman binds the PUT to the URL uid.
+  // Drop converter-generated id so Postman binds writes to the URL / workspace uid.
   if (collection.info) delete collection.info._postman_id;
+
+  const title = collection.info?.name || 'Temi RESTful API';
+
+  if (collectionUid) {
+    const probe = await postmanRaw(apiKey, 'GET', `/collections/${encodeURIComponent(collectionUid)}`);
+    if (!probe.ok) {
+      const listed = await listWorkspaceCollections(apiKey, workspaceId);
+      const byName = listed.find((c) => c.name === title);
+      console.error(
+        `sync-postman: collection uid=${collectionUid} → ${probe.status} for this API key.`,
+      );
+      console.error(
+        'sync-postman: Run in Postman can still work for the public while the Collections API returns 404 — ' +
+          'Postman hides resources the key owner cannot see. Prefer fixing key access over creating a new collection.',
+      );
+      console.error(
+        'sync-postman: use an API key from an account that is Editor (or owner) on the public workspace ' +
+          `(workspace ${workspaceId || '(set POSTMAN_WORKSPACE_ID)'}, collection owner prefix ${collectionUid.split('-')[0]}).`,
+      );
+      console.error(`sync-postman: collections visible to this key:\n${formatCollectionHint(listed)}`);
+      if (byName) {
+        console.error(
+          `sync-postman: found same-name collection uid=${byName.uid} — set POSTMAN_COLLECTION_UID to that only if it is the intended Public Collection.`,
+        );
+      }
+      if (!args.createCollection) {
+        fail(
+          'Fix POSTMAN_API_KEY workspace access (recommended), or re-run with --create-collection only if you intentionally replace the Public Collection + YAML button.',
+        );
+      }
+      collectionUid = '';
+    }
+  }
+
+  if (!collectionUid) {
+    if (!args.createCollection) fail('POSTMAN_COLLECTION_UID is empty');
+    if (!workspaceId) fail('--create-collection requires POSTMAN_WORKSPACE_ID');
+
+    const listed = await listWorkspaceCollections(apiKey, workspaceId);
+    const existing = listed.find((c) => c.name === title);
+    if (existing) {
+      collectionUid = existing.uid;
+      console.log(
+        `sync-postman: reusing existing workspace collection "${title}" uid=${collectionUid}`,
+      );
+      printNewUidInstructions(collectionUid, workspaceId);
+    } else {
+      const created = await postman(
+        apiKey,
+        'POST',
+        `/collections?workspace=${encodeURIComponent(workspaceId)}`,
+        { collection },
+      );
+      collectionUid = created.collection?.uid;
+      if (!collectionUid) fail(`create collection response missing uid: ${JSON.stringify(created)}`);
+      console.log(`sync-postman: created collection uid=${collectionUid}`);
+      printNewUidInstructions(collectionUid, workspaceId);
+
+      if (!args.skipEnvs) {
+        await syncEnvironments(apiKey, servers, args);
+      }
+      console.log('sync-postman: done (created)');
+      return;
+    }
+  }
 
   await postman(apiKey, 'PUT', `/collections/${encodeURIComponent(collectionUid)}`, {
     collection,

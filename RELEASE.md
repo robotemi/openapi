@@ -71,10 +71,10 @@ OpenAPI is the contract source. GitHub Action **Sync Postman collection** regene
 
 | GitHub | Value |
 |--------|--------|
-| Secret `POSTMAN_API_KEY` | Bot/service account API key with Editor on the public workspace |
-| Variable `POSTMAN_COLLECTION_UID` | `29112374-68abae79-e9d0-4cba-b081-63d04714c268` (must match YAML button) |
+| Secret `POSTMAN_API_KEY` | API key from an account that can **edit** the Public Collection (Editor on that workspace). A valid Run in Postman link can still 404 for a key whose owner is not in the workspace — Postman returns 404 instead of 403 when the resource is invisible to the key. |
+| Variable `POSTMAN_COLLECTION_UID` | `29112374-f8ed7d12-56f5-4b55-ab32-df54f7770464` (must match YAML Run in Postman; public workspace `robotemi2020/temi-openapi`) |
 | Variable `POSTMAN_WORKSPACE_ID` | `266fefc3-122e-4a2d-9285-1605d419570e` |
-| Variables `POSTMAN_ENV_PRODUCTION_UID` / `POSTMAN_ENV_PRODUCTION_CN_UID` / `POSTMAN_ENV_INTEGRATION_UID` | Optional; if omitted, the script matches env **names** `Production`, `Production-CN`, `Integration` |
+| Variables `POSTMAN_ENV_PRODUCTION_UID` / `POSTMAN_ENV_PRODUCTION_CN_UID` / `POSTMAN_ENV_INTEGRATION_UID` | Optional; example Production from share link: `29112374-ba174112-6538-487d-8b3e-f2d1d6544384`. If omitted, the script matches env **names** `Production`, `Production-CN`, `Integration` |
 
 Local:
 
@@ -84,12 +84,16 @@ npm run sync-postman:dry-run          # convert + validate only
 # with secrets in the environment:
 npm run sync-postman                  # PUT collection (+ sync envs)
 npm run sync-postman -- --create-envs # also create missing envs in the workspace
+# if the configured UID 404s (deleted Public Collection):
+npm run sync-postman -- --create-collection --create-envs
 ```
+
+If `--create-collection` runs, copy the printed UID into `POSTMAN_COLLECTION_UID` and into the Run in Postman markdown link in `temi-partner.openapi.yaml`, and keep that collection Public.
 
 Rules:
 
 - Do not edit paths/schemas in the Postman UI; change the YAML and let CI overwrite the collection.
-- Do not create a new Public Collection (UID change breaks the Run in Postman link in `temi-partner.openapi.yaml`).
+- Changing the Public Collection UID requires updating both the GitHub variable and the YAML button in the same change.
 - Postman-only scripts/tests do not belong on this Public Collection unless you accept that the next sync may remove them.
 
 ## Rollback

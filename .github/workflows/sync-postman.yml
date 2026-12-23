@@ -26,6 +26,10 @@ on:
         description: Create missing Production / Production-CN / Integration envs in the workspace
         type: boolean
         default: false
+      create_collection:
+        description: If POSTMAN_COLLECTION_UID 404s or is empty, create (or reuse by name) a collection in the workspace and print the new UID
+        type: boolean
+        default: false
 
 concurrency:
   group: sync-postman-${{ github.ref }}
@@ -68,17 +72,26 @@ jobs:
           if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.create_envs }}" = "true" ]; then
             flags+=(--create-envs)
           fi
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.create_collection }}" = "true" ]; then
+            flags+=(--create-collection)
+          fi
           dry=false
+          create_collection=false
           for f in "${flags[@]}"; do
             if [ "$f" = "--dry-run" ]; then dry=true; fi
+            if [ "$f" = "--create-collection" ]; then create_collection=true; fi
           done
           if [ "$dry" = false ]; then
             if [ -z "${POSTMAN_API_KEY:-}" ]; then
               echo "POSTMAN_API_KEY secret is not set" >&2
               exit 1
             fi
-            if [ -z "${POSTMAN_COLLECTION_UID:-}" ]; then
-              echo "POSTMAN_COLLECTION_UID variable is not set (expected 29112374-68abae79-e9d0-4cba-b081-63d04714c268)" >&2
+            if [ -z "${POSTMAN_COLLECTION_UID:-}" ] && [ "$create_collection" = false ]; then
+              echo "POSTMAN_COLLECTION_UID variable is not set (or enable create_collection on workflow_dispatch)" >&2
+              exit 1
+            fi
+            if [ "$create_collection" = true ] && [ -z "${POSTMAN_WORKSPACE_ID:-}" ]; then
+              echo "POSTMAN_WORKSPACE_ID is required with create_collection" >&2
               exit 1
             fi
           fi

@@ -9,7 +9,7 @@ info:
   description: |
     RESTful API for controlling Temi robots in an organization.
 
-    [![Run In Postman](https://run.pstmn.io/button.svg)](https://app.getpostman.com/run-collection/29112374-68abae79-e9d0-4cba-b081-63d04714c268?action=collection%2Ffork&source=rip_markdown&collection-url=entityId%3D29112374-68abae79-e9d0-4cba-b081-63d04714c268%26entityType%3Dcollection%26workspaceId%3D266fefc3-122e-4a2d-9285-1605d419570e#?env%5BProduction%5D=W3sia2V5IjoiYmFzZVVybCIsInZhbHVlIjoiIiwiZW5hYmxlZCI6dHJ1ZSwidHlwZSI6ImRlZmF1bHQifV0=)
+    [![Run In Postman](https://run.pstmn.io/button.svg)](https://app.getpostman.com/run-collection/29112374-f8ed7d12-56f5-4b55-ab32-df54f7770464?action=collection%2Ffork&source=rip_markdown&collection-url=entityId%3D29112374-f8ed7d12-56f5-4b55-ab32-df54f7770464%26entityType%3Dcollection%26workspaceId%3D266fefc3-122e-4a2d-9285-1605d419570e#?env%5BProduction%5D=W3sia2V5IjoiYmFzZVVybCIsInZhbHVlIjoiIiwiZW5hYmxlZCI6dHJ1ZSwidHlwZSI6ImRlZmF1bHQifV0=)
 
     Authenticate every request with an Organization Access Token (OAT) in the
     `x-api-key` header. Tokens are scoped; each endpoint requires the permission
