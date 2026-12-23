@@ -1,0 +1,92 @@
+name: Sync Postman collection
+
+# YAML is the contract. This job regenerates the Public Collection in place
+# (same UID) so the Run in Postman button keeps working without hand edits.
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'temi-partner.openapi.yaml'
+      - 'scripts/sync-postman.cjs'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/sync-postman.yml'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Convert and validate only; do not call Postman write APIs
+        type: boolean
+        default: false
+      skip_envs:
+        description: Update collection only; skip environment sync
+        type: boolean
+        default: false
+      create_envs:
+        description: Create missing Production / Production-CN / Integration envs in the workspace
+        type: boolean
+        default: false
+
+concurrency:
+  group: sync-postman-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sync:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24.22.1
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Convert (always) / sync (unless dry-run)
+        env:
+          POSTMAN_API_KEY: ${{ secrets.POSTMAN_API_KEY }}
+          POSTMAN_COLLECTION_UID: ${{ vars.POSTMAN_COLLECTION_UID }}
+          POSTMAN_WORKSPACE_ID: ${{ vars.POSTMAN_WORKSPACE_ID }}
+          POSTMAN_ENV_PRODUCTION_UID: ${{ vars.POSTMAN_ENV_PRODUCTION_UID }}
+          POSTMAN_ENV_PRODUCTION_CN_UID: ${{ vars.POSTMAN_ENV_PRODUCTION_CN_UID }}
+          POSTMAN_ENV_INTEGRATION_UID: ${{ vars.POSTMAN_ENV_INTEGRATION_UID }}
+        run: |
+          set -euo pipefail
+          flags=(--out tmp-postman-collection.json)
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.dry_run }}" = "true" ]; then
+            flags+=(--dry-run)
+          fi
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.skip_envs }}" = "true" ]; then
+            flags+=(--skip-envs)
+          fi
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.create_envs }}" = "true" ]; then
+            flags+=(--create-envs)
+          fi
+          dry=false
+          for f in "${flags[@]}"; do
+            if [ "$f" = "--dry-run" ]; then dry=true; fi
+          done
+          if [ "$dry" = false ]; then
+            if [ -z "${POSTMAN_API_KEY:-}" ]; then
+              echo "POSTMAN_API_KEY secret is not set" >&2
+              exit 1
+            fi
+            if [ -z "${POSTMAN_COLLECTION_UID:-}" ]; then
+              echo "POSTMAN_COLLECTION_UID variable is not set (expected 29112374-68abae79-e9d0-4cba-b081-63d04714c268)" >&2
+              exit 1
+            fi
+          fi
+          node scripts/sync-postman.cjs "${flags[@]}"
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: postman-collection
+          path: tmp-postman-collection.json
+          if-no-files-found: ignore
