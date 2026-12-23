@@ -72,9 +72,9 @@ OpenAPI is the contract source. GitHub Action **Sync Postman collection** regene
 | GitHub | Value |
 |--------|--------|
 | Secret `POSTMAN_API_KEY` | API key from an account that can **edit** the Public Collection (Editor on that workspace). A valid Run in Postman link can still 404 for a key whose owner is not in the workspace — Postman returns 404 instead of 403 when the resource is invisible to the key. |
-| Variable `POSTMAN_COLLECTION_UID` | Must match the Run in Postman UID in `temi-partner.openapi.yaml` |
-| Variable `POSTMAN_WORKSPACE_ID` | Public workspace id (YAML button currently uses `266fefc3-122e-4a2d-9285-1605d419570e`) |
-| Variables `POSTMAN_ENV_PRODUCTION_UID` / `POSTMAN_ENV_PRODUCTION_CN_UID` / `POSTMAN_ENV_INTEGRATION_UID` | Optional; if omitted, the script matches env **names** `Production`, `Production-CN`, `Integration` |
+| Variable `POSTMAN_COLLECTION_UID` | `29112374-f8ed7d12-56f5-4b55-ab32-df54f7770464` (must match YAML Run in Postman; public workspace `robotemi2020/temi-openapi`) |
+| Variable `POSTMAN_WORKSPACE_ID` | `266fefc3-122e-4a2d-9285-1605d419570e` |
+| Variables `POSTMAN_ENV_PRODUCTION_UID` / `POSTMAN_ENV_PRODUCTION_CN_UID` / `POSTMAN_ENV_INTEGRATION_UID` | Optional; example Production from share link: `29112374-ba174112-6538-487d-8b3e-f2d1d6544384`. If omitted, the script matches env **names** `Production`, `Production-CN`, `Integration` |
 
 Local:
 
