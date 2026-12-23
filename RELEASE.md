@@ -59,6 +59,11 @@ After deploy, open https://openapi-docs.robotemi.com and verify:
 - [ ] Changed paths / schemas / descriptions appear
 - [ ] Logo, favicon, and Run in Postman button work
 - [ ] Custom domain HTTPS is OK
+- [ ] https://openapi-docs.robotemi.com/temi-partner.openapi.yaml serves YAML (`Content-Type: application/yaml`), not the Redoc HTML
+
+The published spec URL is suitable for tools that import OpenAPI from a URL (for example Hoppscotch:
+`https://hoppscotch.io/import?type=openapi&url=https://openapi-docs.robotemi.com/temi-partner.openapi.yaml`).
+Hoppscotch maps only `servers[0]` into a collection `baseUrl`; it does not create one Environment per server.
 
 ## Postman (optional, after publish)
 

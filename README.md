@@ -29,7 +29,7 @@ Documentation
 --------
 
 * [API reference][1]
-* [OpenAPI specification][2]
+* [OpenAPI specification][2] (also published at [openapi-docs.robotemi.com/temi-partner.openapi.yaml][4])
 * [Developers][3]
 
 
@@ -54,3 +54,4 @@ License
 [1]: https://openapi-docs.robotemi.com
 [2]: temi-partner.openapi.yaml
 [3]: https://www.robotemi.com/developers/
+[4]: https://openapi-docs.robotemi.com/temi-partner.openapi.yaml
