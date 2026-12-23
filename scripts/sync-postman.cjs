@@ -324,17 +324,26 @@ async function main() {
       const listed = await listWorkspaceCollections(apiKey, workspaceId);
       const byName = listed.find((c) => c.name === title);
       console.error(
-        `sync-postman: collection uid=${collectionUid} not found (${probe.status}). ` +
-          'The Run in Postman target may have been deleted, or this API key cannot see it.',
+        `sync-postman: collection uid=${collectionUid} → ${probe.status} for this API key.`,
       );
-      console.error(`sync-postman: collections visible in workspace:\n${formatCollectionHint(listed)}`);
+      console.error(
+        'sync-postman: Run in Postman can still work for the public while the Collections API returns 404 — ' +
+          'Postman hides resources the key owner cannot see. Prefer fixing key access over creating a new collection.',
+      );
+      console.error(
+        'sync-postman: use an API key from an account that is Editor (or owner) on the public workspace ' +
+          `(workspace ${workspaceId || '(set POSTMAN_WORKSPACE_ID)'}, collection owner prefix ${collectionUid.split('-')[0]}).`,
+      );
+      console.error(`sync-postman: collections visible to this key:\n${formatCollectionHint(listed)}`);
       if (byName) {
         console.error(
-          `sync-postman: found same-name collection uid=${byName.uid} — set POSTMAN_COLLECTION_UID to that and update the YAML button.`,
+          `sync-postman: found same-name collection uid=${byName.uid} — set POSTMAN_COLLECTION_UID to that only if it is the intended Public Collection.`,
         );
       }
       if (!args.createCollection) {
-        fail('Re-run with --create-collection to POST a new collection, or fix POSTMAN_COLLECTION_UID.');
+        fail(
+          'Fix POSTMAN_API_KEY workspace access (recommended), or re-run with --create-collection only if you intentionally replace the Public Collection + YAML button.',
+        );
       }
       collectionUid = '';
     }

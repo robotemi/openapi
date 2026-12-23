@@ -71,7 +71,7 @@ OpenAPI is the contract source. GitHub Action **Sync Postman collection** regene
 
 | GitHub | Value |
 |--------|--------|
-| Secret `POSTMAN_API_KEY` | Bot/service account API key with Editor on the public workspace |
+| Secret `POSTMAN_API_KEY` | API key from an account that can **edit** the Public Collection (Editor on that workspace). A valid Run in Postman link can still 404 for a key whose owner is not in the workspace — Postman returns 404 instead of 403 when the resource is invisible to the key. |
 | Variable `POSTMAN_COLLECTION_UID` | Must match the Run in Postman UID in `temi-partner.openapi.yaml` |
 | Variable `POSTMAN_WORKSPACE_ID` | Public workspace id (YAML button currently uses `266fefc3-122e-4a2d-9285-1605d419570e`) |
 | Variables `POSTMAN_ENV_PRODUCTION_UID` / `POSTMAN_ENV_PRODUCTION_CN_UID` / `POSTMAN_ENV_INTEGRATION_UID` | Optional; if omitted, the script matches env **names** `Production`, `Production-CN`, `Integration` |
