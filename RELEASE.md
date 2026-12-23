@@ -72,8 +72,8 @@ OpenAPI is the contract source. GitHub Action **Sync Postman collection** regene
 | GitHub | Value |
 |--------|--------|
 | Secret `POSTMAN_API_KEY` | Bot/service account API key with Editor on the public workspace |
-| Variable `POSTMAN_COLLECTION_UID` | `29112374-68abae79-e9d0-4cba-b081-63d04714c268` (must match YAML button) |
-| Variable `POSTMAN_WORKSPACE_ID` | `266fefc3-122e-4a2d-9285-1605d419570e` |
+| Variable `POSTMAN_COLLECTION_UID` | Must match the Run in Postman UID in `temi-partner.openapi.yaml` |
+| Variable `POSTMAN_WORKSPACE_ID` | Public workspace id (YAML button currently uses `266fefc3-122e-4a2d-9285-1605d419570e`) |
 | Variables `POSTMAN_ENV_PRODUCTION_UID` / `POSTMAN_ENV_PRODUCTION_CN_UID` / `POSTMAN_ENV_INTEGRATION_UID` | Optional; if omitted, the script matches env **names** `Production`, `Production-CN`, `Integration` |
 
 Local:
@@ -84,12 +84,16 @@ npm run sync-postman:dry-run          # convert + validate only
 # with secrets in the environment:
 npm run sync-postman                  # PUT collection (+ sync envs)
 npm run sync-postman -- --create-envs # also create missing envs in the workspace
+# if the configured UID 404s (deleted Public Collection):
+npm run sync-postman -- --create-collection --create-envs
 ```
+
+If `--create-collection` runs, copy the printed UID into `POSTMAN_COLLECTION_UID` and into the Run in Postman markdown link in `temi-partner.openapi.yaml`, and keep that collection Public.
 
 Rules:
 
 - Do not edit paths/schemas in the Postman UI; change the YAML and let CI overwrite the collection.
-- Do not create a new Public Collection (UID change breaks the Run in Postman link in `temi-partner.openapi.yaml`).
+- Changing the Public Collection UID requires updating both the GitHub variable and the YAML button in the same change.
 - Postman-only scripts/tests do not belong on this Public Collection unless you accept that the next sync may remove them.
 
 ## Rollback
